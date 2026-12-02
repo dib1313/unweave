@@ -9,10 +9,10 @@ import tempfile
 
 from .model_cache import DRUM_MODEL, ARTIFACTS, create_separator
 from .output_files import validate_outputs
-from .pipeline import require_runtime
+from .pipeline import require_runtime, DRUM_LEAF_STEMS
 from ..tools import cpu_threads
 
-DRUM_STEMS = ('kick', 'snare', 'toms', 'hh', 'ride', 'crash')
+DRUM_STEMS = DRUM_LEAF_STEMS
 
 
 def split_drums(source: Path, output: Path, cache: Path) -> list[Path]:

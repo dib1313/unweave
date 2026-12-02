@@ -163,9 +163,17 @@ normal export dialog. The original drums file is retained on disk but hidden
 from the mixer/export listing once all six pieces exist, avoiding double playback.
 A failed or cancelled job leaves the previous project unchanged.
 
-This version splits the **whole existing drums stem**, including a previously
-trimmed song's stem. The six outputs inherit its project timeline offset. There
-is no separate drum-range editor or automatic drum split on initial import.
+You can also enable DrumSep before the initial separation: open **Advanced plan**,
+then turn on **Split (6×)** beside **Drums**. The diagram shows all six kit pieces.
+Each piece can keep its own file or be folded into `other.flac`, following the
+same merge/unmerge controls as the guitar split. Turning drums off or folding
+the entire drums stem into Other disables its split. Guitar and drum splitting
+can be enabled together (three model passes). Confirm with **Use this plan**,
+then start separation as usual. Reopening a saved plan restores the drum split.
+
+Both modes split the **whole drums stem**, including a previously trimmed song's
+stem. All pieces inherit its project timeline offset. There is no separate
+drum-range editor.
 The six predictions do not necessarily sum exactly to the original drums.
 
 Developer install: use the existing `.[full]` instructions. DrumSep requires

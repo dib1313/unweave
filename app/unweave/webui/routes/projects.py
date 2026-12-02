@@ -40,6 +40,7 @@ def register(router, library):
             return library.start(id, data.get("preset", "vocals"), data.get("stems"),
                                  group=data.get("group"),
                                  split_leaves=bool(data.get("split")),
+                                 split_drums=bool(data.get("split_drums")),
                                  trim=data.get("trim"))
 
     @router.post("/api/projects/{id}/split-guitar")

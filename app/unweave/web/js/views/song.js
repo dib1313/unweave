@@ -1,5 +1,6 @@
 import {$, el, activeProject, jobPending, projectJob, findJob, queueBusy, api, notice, projectUrl, stemLabel} from '../core/core.js';
 import {store, nav} from '../core/store.js';
+import {storedRequest} from '../features/plan-model.js';
 import {renderProgress} from '../features/progress.js';
 import {pickerValue, pickerValid, loadPlan} from '../features/picker.js';
 import {loadAudio, player} from '../audio/audio.js';
@@ -32,16 +33,9 @@ function storedTrim(project, duration) {
  *  Only a plan that actually folded stems is worth remembering: everything else
  *  is exactly what the quick grid already expresses. */
 function storedPlan(project) {
-  const separation = project.separation || {};
-  const group = Array.isArray(separation.group) ? separation.group : [];
-  if (!group.length) return null;
-  const stems = Array.isArray(separation.stems) ? separation.stems : [];
-  return {
-    stems: stems.filter(name => !group.includes(name)),
-    group,
-    split: Boolean(separation.lead_rhythm_split),
-  };
+  return storedRequest(project.separation || {});
 }
+
 function renderSongChip() {
   const chip = $('song-trim-chip');
   const range = store.songTrimRange;

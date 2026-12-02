@@ -8,8 +8,10 @@ export const STEM_LABEL_KEYS = {vocals: 'stem.vocals', drums: 'stem.drums', bass
 // Split outputs: not model stems, so they live outside STEMS (the quick grid and
 // the request payload are built from STEMS alone).
 export const LEAVES = [['lead', 'stem.lead', '#4fe0a8'], ['rhythm', 'stem.rhythm', '#7ef0c6']];
+export const DRUM_LEAVES = [['kick', 'stem.kick', '#5ec8ff'], ['snare', 'stem.snare', '#68d6ee'],
+  ['toms', 'stem.toms', '#7de1df'], ['hh', 'stem.hh', '#99e8d0'], ['ride', 'stem.ride', '#adeec4'], ['crash', 'stem.crash', '#c0f3b8']];
 export const PLAN_META = Object.fromEntries(
-  [...STEMS, ...LEAVES].map(([id, key, color]) => [id, {key, color}]));
+  [...STEMS, ...LEAVES, ...DRUM_LEAVES].map(([id, key, color]) => [id, {key, color}]));
 export const DEFAULT_STEMS = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other'];
 export const AUDIO_EXTENSIONS = ['.wav', '.flac', '.mp3', '.opus', '.ogg', '.m4a', '.aac', '.aiff', '.aif'];
 export const SEPARATION_STEPS = [['prepare', 'step.separation.prepare'], ['load', 'step.separation.load'], ['separate', 'step.separation.separate'], ['finalize', 'step.separation.finalize']];

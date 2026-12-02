@@ -25,15 +25,21 @@ MODEL_STEMS = {
 STEM_CHOICES = ("vocals", "drums", "bass", "guitar", "piano", "other", "instrumental")
 # Produced by the guitar split, not by a separation model.
 LEAF_STEMS = ("lead", "rhythm")
+DRUM_LEAF_STEMS = ("kick", "snare", "toms", "hh", "ride", "crash")
 
 
-def model_request(own, grouped, split_guitar):
+def model_request(own, grouped, split_guitar, split_drums=False):
     """The stems a model must produce for this plan; leaves come from the split."""
     if own is None and grouped is None:
         return None
     required = set(own or ()) | set(grouped or ())
     if required & set(LEAF_STEMS) and not split_guitar:
         raise ValueError("lead and rhythm need the guitar split; pass --split-guitar.")
+    if required & set(DRUM_LEAF_STEMS) and not split_drums:
+        raise ValueError("Drum pieces need --split-drums.")
+    required -= set(DRUM_LEAF_STEMS)
+    if split_drums:
+        required.add("drums")
     required -= set(LEAF_STEMS)
     if split_guitar:
         required.add("guitar")
@@ -281,34 +287,39 @@ def _collect(by_stem: dict[str, Path], names, other: Path | None, folded=()) -> 
     return paths
 
 
-def resolve_plan(model: str | None, own, grouped, split_guitar: bool):
+def resolve_plan(model: str | None, own, grouped, split_guitar: bool, split_drums=False):
     """Choose the model and expand the flags into `(model, own, grouped)`.
 
     An explicit `group` is honoured exactly: `other.flac` is the mix of what it
     lists, so an empty group writes no `other.flac` at all. Only `--group` without
     `--stems` ("keep everything that is not folded") needs `other` added to the
     group, because there `other` is the destination rather than one more member."""
-    model = select_model(model, model_request(own, grouped, split_guitar))[0]
-    grouped = legacy_group(model, own, grouped)
-    if grouped is None:
+    model = select_model(model, model_request(own, grouped, split_guitar, split_drums))[0]
+    grouped = legacy_group(model, (*own, 'drums') if split_drums and own else own, grouped)
+    if split_drums and grouped and 'drums' in grouped:
+        raise ValueError('A split drums input cannot also be grouped; group its pieces instead.')
+    if grouped is None and not split_drums:
         return model, own, grouped
     produced = MODEL_STEMS.get(model, ())
     if own is None:
-        if "other" in produced and "other" not in grouped:
+        if grouped is not None and "other" in produced and "other" not in grouped:
             grouped = (*grouped, "other")
-        own = tuple(name for name in produced if name not in grouped)
+        own = tuple(name for name in produced if name not in (grouped or ()))
+    if split_drums:
+        own = tuple(dict.fromkeys(leaf for name in own
+                    for leaf in (DRUM_LEAF_STEMS if name == 'drums' else (name,))))
     return model, own, grouped
 
 
 def separate(source: str, output: Path | None = None, model: str | None = None,
              cache: Path = Path(".sound-razor/models"), youtube: bool = False,
              stems: list[str] | None = None, group: list[str] | None = None,
-             split_guitar: bool = False, trim=None) -> list[Path]:
+             split_guitar: bool = False, trim=None, split_drums: bool = False) -> list[Path]:
     """Separate `source`. `stems` get their own files; `group` is folded into
     other.flac and never written as a file of its own."""
     own = None if stems is None else tuple(dict.fromkeys(stems))
     grouped = None if group is None else tuple(dict.fromkeys(group))
-    model, own, grouped = resolve_plan(model, own, grouped, split_guitar)
+    model, own, grouped = resolve_plan(model, own, grouped, split_guitar, split_drums)
     names = publish_names(model, own, grouped)
     if not youtube and not Path(source).expanduser().is_file():
         raise ValueError(f"Audio file does not exist: {source}")
@@ -343,6 +354,13 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
             split_settings = {}
             if split_guitar:
                 by_stem.update(_run_guitar_split(by_stem, stage, cache))
+                split_settings = _read_settings(stage / settings.name)
+            if split_drums:
+                from .drum_split import split_drums as split_kit
+                if "drums" not in by_stem:
+                    raise RuntimeError("The plan needs a drums stem from the first model.")
+                paths = split_kit(by_stem['drums'], stage, cache)
+                by_stem.update({path.stem: path for path in paths})
                 split_settings = _read_settings(stage / settings.name)
             # Printed only once every inference pass is done: the guitar split is a
             # second pass that can run for minutes, and this marker is what the UI

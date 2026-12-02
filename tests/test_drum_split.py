@@ -52,7 +52,7 @@ class DrumSplitTests(unittest.TestCase):
                 def factory(**kw):
                     fake.output_dir = kw['output_dir']
                     return fake
-                with mock.patch('unweave.audio.drum_split.create_separator', side_effect=factory), mock.patch('unweave.audio.drum_split.require_runtime'):
+                with mock.patch.dict('sys.modules', {'torch': mock.Mock()}), mock.patch('unweave.audio.drum_split.importlib.metadata.version', return_value='0.48.0'), mock.patch('unweave.audio.drum_split.create_separator', side_effect=factory), mock.patch('unweave.audio.drum_split.require_runtime'):
                     if broken:
                         with self.assertRaises(Exception):
                             split_drums(source, out, out/'cache')

@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/windows-drumsep.yml'
       - 'installer/**'
+      - 'app/**'
+      - 'tests/js/**'
 permissions:
   contents: write
 jobs:
@@ -17,6 +19,11 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check advanced plan model
+        run: node tests/js/drum-plan.mjs
       - name: Prepare embedded Python and desktop runtime
         run: |
           $ErrorActionPreference = 'Stop'
@@ -44,7 +51,7 @@ jobs:
           $process = Start-Process dist/Unweave-DrumSep-Setup-x64.exe -ArgumentList '/S', "/D=$install" -Wait -PassThru
           if ($process.ExitCode) { throw "Installer exited $($process.ExitCode)" }
           Push-Location $env:RUNNER_TEMP
-          & "$install/runtime/python.exe" -c "import webview; from unweave.cli import parser; from unweave.audio.drum_split import DRUM_STEMS; assert len(DRUM_STEMS)==6; parser().parse_args(['split-drums','--file','drums.wav','--output','out']); print('Installed DrumSep smoke test passed')"
+          & "$install/runtime/python.exe" -c "import webview; from unweave.cli import parser; from unweave.audio.drum_split import DRUM_STEMS; assert len(DRUM_STEMS)==6; parser().parse_args(['split-drums','--file','drums.wav','--output','out']); parser().parse_args(['separate','--file','song.wav','--stems','kick','--group','snare','--split-drums']); from unweave.audio.pipeline import model_request; assert model_request(['kick'],['snare'],False,True)==['drums']; print('Installed DrumSep smoke test passed')"
           if ($LASTEXITCODE) { throw 'Installed runtime smoke test failed' }
           Pop-Location
           $hash = (Get-FileHash dist/Unweave-DrumSep-Setup-x64.exe -Algorithm SHA256).Hash.ToLower()
@@ -59,6 +66,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "drumsep-test-$env:GITHUB_RUN_NUMBER"
-          $notes = 'Experimental Windows x64 installer from feature/drumsep. Separate a song with Drums enabled, then click Split drum kit on its Drums track. The first use downloads about 438 MB. Unsigned test build; audio quality and desktop behavior need user testing. Uses the same install/data directories as upstream Unweave.'
+          $notes = 'Experimental Windows x64 installer from feature/drumsep. Advanced Plan now includes Split (6x) next to Drums, with six kit pieces and per-piece merge/unmerge. Guitar and drum splitting can run together. The existing Split drum kit track action remains available. The first use downloads about 438 MB. Unsigned test build; audio quality and desktop behavior need user testing. Uses the same install/data directories as upstream Unweave.'
           gh release create $tag dist/Unweave-DrumSep-Setup-x64.exe dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "DrumSep Windows test $env:GITHUB_RUN_NUMBER" --notes $notes
           if ($LASTEXITCODE) { throw 'Release publication failed; download the workflow artifact instead' }

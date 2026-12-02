@@ -3,7 +3,9 @@
 CUSTOM_STEMS = ("vocals", "guitar", "bass", "drums", "piano", "other")
 # A plan may also name the guitar-split outputs, both as own files and as group
 # members; they are produced mid-run by the split, not by the separation model.
-PLAN_STEMS = (*CUSTOM_STEMS, "lead", "rhythm")
+from ..audio.pipeline import DRUM_LEAF_STEMS
+
+PLAN_STEMS = (*CUSTOM_STEMS, "lead", "rhythm", *DRUM_LEAF_STEMS)
 
 
 def selection_stems(preset, stems=None):

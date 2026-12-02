@@ -5,13 +5,13 @@ import json
 import sys
 from pathlib import Path
 
-from .audio.pipeline import DEFAULT_MODEL, LEAF_STEMS, STEM_CHOICES, separate, train
+from .audio.pipeline import DEFAULT_MODEL, LEAF_STEMS, DRUM_LEAF_STEMS, STEM_CHOICES, separate, train
 from .audio.exports import FORMATS
 
 # `--stems`/`--group` also accept the guitar-split leaves, which the separation
 # model never produces; argparse choices must therefore include them or a plan
 # that splits the guitar is rejected before the pipeline ever sees it.
-PLAN_CHOICES = (*STEM_CHOICES, *LEAF_STEMS)
+PLAN_CHOICES = (*STEM_CHOICES, *LEAF_STEMS, *DRUM_LEAF_STEMS)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -30,6 +30,7 @@ def parser() -> argparse.ArgumentParser:
                        help="Stems folded into other.flac; they are mixed in and not written on their own.")
     split.add_argument("--split-guitar", action="store_true",
                        help="Split the guitar stem into lead and rhythm after separation.")
+    split.add_argument("--split-drums", action="store_true", help="Split the drums stem into six kit pieces.")
     split.add_argument("--start", type=float, help="Start of the section in seconds (requires --end)")
     split.add_argument("--end", type=float, help="End of the section in seconds (requires --start)")
     split.add_argument("--cache", type=Path, default=Path(".sound-razor/models"))
@@ -100,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             result = [str(path) for path in separate(
                 str(args.file) if args.file else args.youtube,
                 args.output, args.model, args.cache, youtube=bool(args.youtube), stems=args.stems,
-                group=args.group, split_guitar=args.split_guitar, trim=trim,
+                group=args.group, split_guitar=args.split_guitar, trim=trim, split_drums=args.split_drums,
             )]
         print(json.dumps(result, indent=2))
         return 0
