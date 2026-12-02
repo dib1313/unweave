@@ -78,6 +78,7 @@ export function fromRequest(request = {}) {
   const grouped = new Set(request.group || []);
   const enabled = new Set([...(request.stems || []), ...grouped]);
   if (request.split_drums) enabled.add('drums');
+  if (request.split ?? request.guitar_split) enabled.add(GUITAR);
   return createPlan({enabled, grouped, splitDrums: Boolean(request.split_drums), split: Boolean(request.split ?? request.guitar_split)});
 }
 
@@ -135,7 +136,7 @@ export function describePlan(plan) {
   const split = isSplitActive(plan);
   const splitDrums = Boolean(plan.splitDrums);
   const leaves = [...(split ? LEAF_ORDER : []), ...(splitDrums ? DRUM_LEAF_ORDER : [])];
-  const own = enabled.filter(id => !isGrouped(plan, id) && !(splitDrums && id === 'drums'));
+  const own = enabled.filter(id => !isGrouped(plan, id) && !(splitDrums && id === 'drums') && !(split && id === GUITAR));
   const grouped = enabled.filter(id => isGrouped(plan, id) && id !== GROUP_STEM);
   const ownLeaves = leaves.filter(id => !plan.grouped.has(id));
   const groupedLeaves = leaves.filter(id => plan.grouped.has(id));
