@@ -248,7 +248,7 @@ class JobQueueMixin:
             if kind == "separate":
                 self._separate(job, job["_project"], job["_original"], job["_stems"],
                                job.get("_group"), job.get("_split_leaves", False), job["_trim"])
-            elif kind == "split-guitar":
+            elif kind in {"split-guitar", "split-drums"}:
                 self._separate(job, job["_project"], job["_original"], job["_stems"],
                                None, False, job["_trim"])
             elif kind == "youtube":
@@ -267,8 +267,34 @@ class JobQueueMixin:
                     self.process = None
             self._job_done.set()
 
+    def start_drum_split(self, identifier):
+        from ..audio.drum_split import DRUM_STEMS
+        with self.lock:
+            project = project_path(self.require_root(), identifier)
+            info = describe_project(project)
+            directory = project / "stems"
+            drum = stem_file(directory, "drums")
+            if not drum or drum not in {s["file"] for s in info["stems"]}:
+                raise ValueError("Separate the drums track first.")
+            if directory.is_symlink() or any(p.is_symlink() or not p.is_file() for p in directory.iterdir()):
+                raise ValueError("The stems folder must contain regular files only.")
+            if any((directory / f"{name}{ext}").exists() for name in DRUM_STEMS for ext in (".flac", ".wav")):
+                raise ValueError("This project already contains drum pieces.")
+            # Copy of the whole folder, six 24-bit outputs, plus inference temporary WAVs.
+            pcm = probe_duration(directory / drum) * PCM_BYTES_PER_SECOND
+            disk_need = sum(p.stat().st_size for p in directory.iterdir()) + pcm * 24
+            require_free_space(project, disk_need)
+            job = {"id": uuid.uuid4().hex, "kind": "split-drums", "project": identifier,
+                   "status": "queued", "started": time.time(), "finished": None, "error": None,
+                   "drum_split": True, "stems": list(DRUM_STEMS), "group": [],
+                   "phase": "prepare", "progress": 0, "step_progress": 0,
+                   "eta": None, "step_eta": None, "pass_count": 1, "pass_index": 1,
+                   "_project": project, "_original": info["original"],
+                   "_stems": list(DRUM_STEMS), "_trim": None, "_disk_need": disk_need}
+            return self._enqueue(job)
+
     def start(self, identifier: str, preset: str, stems=None, *, group=None,
-              split_leaves=False, guitar_split=False, trim=None):
+              split_leaves=False, guitar_split=False, trim=None, split_drums=False):
         with self.lock:
             chosen_group = validate_group(group)
             chosen = ['lead', 'rhythm'] if guitar_split else plan_stems(preset, stems, chosen_group)
@@ -280,8 +306,13 @@ class JobQueueMixin:
                 raise ValueError("The stems folder must not be a symlink.")
             if split_leaves and guitar_split:
                 raise ValueError("A split-only job cannot also split the guitar.")
+            from ..audio.pipeline import model_request
+            if not guitar_split:
+                model_request(chosen, chosen_group, split_leaves, split_drums)
+            elif split_drums:
+                raise ValueError("A guitar-only job cannot split drums.")
             return self._enqueue_separation(identifier, preset, chosen, chosen_group,
-                                            split_leaves, guitar_split, info, project, trim)
+                                            split_leaves, guitar_split, info, project, trim, split_drums)
 
     def _start_trim(self, project, info, guitar_split, trim):
         if trim is None:
@@ -303,11 +334,13 @@ class JobQueueMixin:
         return project / 'stems' / guitar
 
     def _enqueue_separation(self, identifier, preset, chosen, chosen_group, split_leaves,
-                            guitar_split, info, project, trim):
+                            guitar_split, info, project, trim, split_drums=False):
         if guitar_split:
             self._validate_split_job(project, info)
         saved_trim = self._start_trim(project, info, guitar_split, trim)
         disk_need = self._separation_disk_need(project, info, guitar_split, split_leaves, saved_trim)
+        if split_drums:
+            disk_need += self._seconds(project, info, False, saved_trim) * PCM_BYTES_PER_SECOND * 24
         require_free_space(project, disk_need)
         if not guitar_split:
             # The CLI normalizes the input to a 16-bit WAV in the system temp folder.
@@ -317,11 +350,11 @@ class JobQueueMixin:
                "project": identifier, "status": "queued",
                "started": time.time(), "finished": None, "error": None,
                "preset": preset, "stems": chosen, "group": chosen_group or [],
-               "guitar_split": guitar_split, "split_leaves": bool(split_leaves),
+               "guitar_split": guitar_split, "split_leaves": bool(split_leaves), "split_drums": bool(split_drums),
                "trim": {"start": saved_trim[0], "end": saved_trim[1]} if saved_trim else None,
                "phase": "prepare", "progress": 0, "step_progress": 0, "eta": None,
                "step_eta": None, "step_eta_at": None, "eta_estimated": False,
-               "pass_count": 2 if split_leaves else 1, "pass_index": 1,
+               "pass_count": 1 + int(bool(split_leaves)) + int(bool(split_drums)), "pass_index": 1,
                "_project": project, "_original": info["original"],
                "_stems": chosen, "_group": chosen_group,
                "_split_leaves": bool(split_leaves), "_trim": saved_trim, "_disk_need": disk_need,
@@ -548,6 +581,21 @@ class JobQueueMixin:
         # A native crash (torch/onnxruntime access violation) otherwise kills the CLI with
         # no traceback; faulthandler prints the Python stack into the job log first.
         python = [sys.executable, "-X", "faulthandler"]
+        if job["kind"] == "split-drums":
+            # Revalidate after waiting in the queue, before copying user files.
+            from ..audio.drum_split import DRUM_STEMS
+            directory = project / 'stems'
+            info = describe_project(project)
+            drum = stem_file(directory, 'drums')
+            if directory.is_symlink() or any(p.is_symlink() or not p.is_file() for p in directory.iterdir()):
+                raise ValueError("The stems folder must contain regular files only.")
+            if not drum or drum not in {s['file'] for s in info['stems']}:
+                raise ValueError("Separate the drums track first.")
+            if any((directory / f'{name}{ext}').exists() for name in DRUM_STEMS for ext in ('.flac', '.wav')):
+                raise ValueError("This project already contains drum pieces.")
+            shutil.copytree(directory, stage)
+            return [*python, '-m', 'unweave', 'split-drums',
+                    '--file', str(stage / drum), '--output', str(stage), '--cache', str(self.cache)]
         if job["kind"] == "split-guitar":
             shutil.copytree(project / 'stems', stage)
             return [*python, '-m', 'unweave', 'split-guitar',
@@ -565,6 +613,8 @@ class JobQueueMixin:
             command += ["--stems", *stems]
         if split_leaves:
             command += ["--split-guitar"]
+        if job.get("split_drums"):
+            command += ["--split-drums"]
         return command + range_args
 
     @staticmethod

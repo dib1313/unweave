@@ -1,10 +1,10 @@
 /* Stem-plan diagram for the advanced separation dialog.
    Rendering only: every rule lives in plan-model.js and every colour in plan.css,
    so this file holds no policy and no colour literals. */
-import {PLAN_META, STEMS, LEAVES} from '../core/constants.js';
+import {PLAN_META, STEMS, LEAVES, DRUM_LEAVES} from '../core/constants.js';
 import {t} from '../core/i18n.js';
 import {clone, createPlan, describePlan, isGrouped, setEnabled,
-  setGrouped, setSplit, steps, toRequest, warnings} from './plan-model.js';
+  setGrouped, setSplit, setDrumSplit, steps, toRequest, warnings} from './plan-model.js';
 
 const M = {
   root: {w: 118, h: 40},
@@ -48,7 +48,7 @@ const accent = id => PLAN_META[id].color;
 function applyNodeTokens() {
   const stage = document.getElementById('plan-stage');
   if (!stage || stage.dataset.tokens) return;
-  for (const [id, , color] of [...STEMS, ...LEAVES]) {
+  for (const [id, , color] of [...STEMS, ...LEAVES, ...DRUM_LEAVES]) {
     stage.style.setProperty(`--node-${id}`, color);
   }
   stage.dataset.tokens = '1';
@@ -68,7 +68,7 @@ function columnLayout(hasLeaves) {
 
 function buildGraph(plan) {
   const described = describePlan(plan);
-  const columns = columnLayout(described.split);
+  const columns = columnLayout(described.split || described.splitDrums);
   const nodes = new Map();
 
   nodes.set('root', {id: 'root', kind: 'root', ...columns.root, h: M.root.h,
@@ -90,9 +90,13 @@ function buildGraph(plan) {
       ...columns.act, h: M.act.h, parents: ['guitar'], order: 1});
   }
 
+  if (described.enabled.includes('drums')) {
+    nodes.set('drum-split', {id: 'drum-split', kind: 'act', action: 'split',
+      ...columns.act, h: M.act.h, parents: ['drums'], order: 1, drums: true});
+  }
   for (const id of described.leaves) {
     nodes.set(id, {id, kind: 'leaf', ...columns.leaf, h: M.leaf.h,
-      label: label(id), color: accent(id), sub: t(`plan.sub.${id}`), parents: ['split']});
+      label: label(id), color: accent(id), sub: DRUM_LEAVES.some(([key]) => key === id) ? '' : t(`plan.sub.${id}`), parents: [DRUM_LEAVES.some(([key]) => key === id) ? 'drum-split' : 'split']});
   }
 
   nodes.set('group', {id: 'group', kind: 'group', ...columns.group, h: 0,
@@ -102,7 +106,7 @@ function buildGraph(plan) {
 }
 
 /* ---------------- layout ---------------- */
-const stackFor = (nodes, id) => [nodes.get(`act:${id}`), id === 'guitar' ? nodes.get('split') : null]
+const stackFor = (nodes, id) => [nodes.get(`act:${id}`), id === 'guitar' ? nodes.get('split') : id === 'drums' ? nodes.get('drum-split') : null]
   .filter(Boolean)
   .sort((a, b) => a.order - b.order);
 
@@ -118,7 +122,10 @@ function layoutStemColumn(nodes) {
     const stem = nodes.get(id);
     const stack = stackFor(nodes, id);
     const stackHeight = stack.length ? stack.length * M.act.h + (stack.length - 1) * M.actGap : 0;
-    const slot = Math.max(M.stem.h, stackHeight);
+    const splitId = id === 'guitar' ? 'split' : id === 'drums' ? 'drum-split' : null;
+    const leafCount = [...nodes.values()].filter(n => n.kind === 'leaf' && n.parents.includes(splitId)).length;
+    const leafHeight = leafCount ? leafCount * (M.leaf.h + M.actGap) + M.act.h + M.actGap : 0;
+    const slot = Math.max(M.stem.h, stackHeight, leafHeight);
     stem.top = cursor + (slot - M.stem.h) / 2;
     let top = cursor + (slot - stackHeight) / 2;
     for (const action of stack) {
@@ -130,16 +137,18 @@ function layoutStemColumn(nodes) {
 }
 
 function layoutLeaves(nodes) {
-  const split = nodes.get('split');
-  const leaves = LEAVES.map(([id]) => nodes.get(id)).filter(Boolean);
-  if (!split || !leaves.length) return;
-  const total = leaves.length * M.leaf.h + (leaves.length - 1) * M.actGap;
-  let top = split.top + M.act.h / 2 - total / 2;
-  for (const leaf of leaves) {
-    leaf.top = top;
-    const merge = nodes.get(`act:${leaf.id}`);
-    if (merge) merge.top = top + (M.leaf.h - M.act.h) / 2;
-    top += M.leaf.h + M.actGap;
+  for (const splitId of ['split', 'drum-split']) {
+    const split = nodes.get(splitId);
+    const leaves = [...nodes.values()].filter(n => n.kind === 'leaf' && n.parents.includes(splitId));
+    if (!split || !leaves.length) continue;
+    const total = leaves.length * M.leaf.h + (leaves.length - 1) * M.actGap;
+    let top = split.top + M.act.h / 2 - total / 2;
+    for (const leaf of leaves) {
+      leaf.top = top;
+      const merge = nodes.get(`act:${leaf.id}`);
+      if (merge) merge.top = top + (M.leaf.h - M.act.h) / 2;
+      top += M.leaf.h + M.actGap;
+    }
   }
 }
 
@@ -287,17 +296,18 @@ function renderAction(spec, plan, commit) {
 }
 
 function renderSplit(spec, plan, commit) {
-  const on = plan.split;
+  const on = spec.drums ? plan.splitDrums : plan.split;
   // The label stays "Split" whether it is on or off: colour and aria-pressed
   // carry the state, and a changing label would not fit the column.
   const node = el('button', `plan-node plan-act plan-split${on ? ' is-on' : ''}`,
     `<span class="plan-name">${t('plan.split')}</span>
-     <span class="plan-key">2×</span>`);
+     <span class="plan-key">${spec.drums ? 6 : 2}×</span>`);
   node.type = 'button';
   node.setAttribute('aria-pressed', String(on));
-  node.setAttribute('aria-label', t('plan.split'));
-  node.title = t(on ? 'plan.splitTitleOn' : 'plan.splitTitleOff');
-  node.onclick = () => commit(setSplit(plan, !on));
+  node.setAttribute('aria-label', t(spec.drums ? 'plan.drumSplit' : 'plan.split'));
+  node.dataset.splitTarget = spec.drums ? 'drums' : 'guitar';
+  node.title = t(spec.drums ? 'plan.drumSplit' : on ? 'plan.splitTitleOn' : 'plan.splitTitleOff');
+  node.onclick = () => commit(spec.drums ? setDrumSplit(plan, !on) : setSplit(plan, !on));
   return node;
 }
 
@@ -392,15 +402,12 @@ function wireStemToActions(wire, graph, plan) {
 }
 
 function wireSplitToLeaves(wire, graph, plan) {
-  const split = graph.nodes.get('split');
-  if (!split) return;
-  for (const [id] of LEAVES) {
-    const leaf = graph.nodes.get(id);
-    if (!leaf) continue;
-    const grouped = plan.grouped.has(id);
+  for (const leaf of graph.nodes.values()) {
+    if (leaf.kind !== 'leaf') continue;
+    const split = graph.nodes.get(leaf.parents[0]);
+    const grouped = plan.grouped.has(leaf.id);
     wire(split, leaf, {
-      stroke: 'var(--c-split-dim)',
-      opacity: grouped ? 0.5 : 1,
+      stroke: 'var(--c-split-dim)', opacity: grouped ? 0.5 : 1,
       flow: {stroke: 'var(--c-split)', opacity: 0.8, width: 1.9, duration: 1.9},
     });
   }
@@ -448,6 +455,7 @@ const STEP_HTML = {
     stems: described.computedCount,
   }),
   split: step => t(step.skipped ? 'plan.stepSplitSkipped' : 'plan.stepSplit'),
+  drums: () => t('plan.stepDrums'),
   mix: (step, described) => {
     if (step.skipped) return t('plan.stepMixNone');
     const members = described.members;
@@ -459,6 +467,7 @@ const STEP_HTML = {
 const STEP_COST = {
   separate: (step, described) => t(step.model === 'vocal' ? 'plan.costFast' : 'plan.costFull'),
   split: step => t(step.skipped ? 'plan.costSkipped' : 'plan.costSplit'),
+  drums: () => t('plan.costDrums'),
   mix: (step, described) => t(step.skipped ? 'plan.costSkipped'
     : described.members.length > 1 ? 'plan.costMix' : 'plan.costInstant'),
 };
@@ -481,8 +490,8 @@ function renderRuns(plan) {
     t('plan.files', {count: described.files});
   // Stem pass ~1x, guitar split ~10x, mixing <1 s: the split dominates the run, so a
   // plan that enables it costs roughly eleven times a plain separation.
-  document.getElementById('plan-run-total').textContent = t('plan.estimate', {
-    factor: described.split ? '11' : '1',
+  document.getElementById('plan-run-total').textContent = described.splitDrums ? t('plan.estimateDrums') : t('plan.estimate', {
+    factor: String(1 + (described.split ? 10 : 0) + (described.splitDrums ? 10 : 0)),
   });
   document.getElementById('plan-foot-hint').textContent = t('plan.footHint', {
     own: described.ownCount, grouped: described.members.length,
@@ -545,6 +554,7 @@ export function openPlanDialog({initial, title} = {}) {
       draft.enabled = fresh.enabled;
       draft.grouped = fresh.grouped;
       draft.split = fresh.split;
+      draft.splitDrums = fresh.splitDrums;
       commit();
     };
     dialog.onclose = () => { if (!state.confirmed) finish(null); };

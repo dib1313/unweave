@@ -72,7 +72,7 @@ buildProgress($('yt-panel'));
 onLangChange(() => { for (const panel of [$('job-panel'), $('yt-panel')]) applyProgressChrome(panel); });
 export const CIRCUMFERENCE = 2 * Math.PI * 52;
 
-const TIMED_PHASES = new Set(['separate', 'guitar', 'export', 'download']);
+const TIMED_PHASES = new Set(['separate', 'guitar', 'drums', 'export', 'download']);
 
 export function renderProgress(panel, job) {
   panel.dataset.jobId = job.id; panel.job = job;
@@ -81,13 +81,14 @@ export function renderProgress(panel, job) {
   const youtube = job.kind === 'youtube';
   const setup = job.kind === 'setup';
   const exportJob = job.kind === 'export';
-  const steps = setup ? SETUP_STEPS : youtube ? YOUTUBE_STEPS : exportJob ? EXPORT_STEPS : job.guitar_split ? GUITAR_STEPS : job.split_leaves ? SEPARATION_SPLIT_STEPS : SEPARATION_STEPS;
+  const steps = job.split_drums ? [...SEPARATION_STEPS.slice(0, 3), ...(job.split_leaves ? [['guitar', 'step.separation.guitar']] : []), ['drums', 'plan.stepDrums'], SEPARATION_STEPS[3]] : setup ? SETUP_STEPS : youtube ? YOUTUBE_STEPS : exportJob ? EXPORT_STEPS : job.guitar_split ? GUITAR_STEPS : job.split_leaves ? SEPARATION_SPLIT_STEPS : SEPARATION_STEPS;
   const running = ['running', 'cancelling'].includes(job.status);
   let phase = setup ? job.phase : job.status === 'succeeded' ? 'done' : job.phase === 'download' && !youtube ? 'load' : job.phase;
   // A split-only job runs the guitar model as its one and only pass, so its phase
   // belongs to its own "Split guitar" step rather than to a second pass.
   if (job.guitar_split && phase === 'guitar') phase = 'separate';
-  const splitPass = phase === 'guitar';
+  if (job.drum_split && phase === 'drums') phase = 'separate';
+  const splitPass = phase === 'guitar' || phase === 'drums';
   const progress = job.status === 'succeeded' ? 100 : Math.max(0, Math.min(100, job.progress || 0));
   // The ring counts the current step's own 0-100, so the long guitar pass starts a
   // fresh gauge instead of creeping through the tail of the stem pass's bar. Jobs that
@@ -135,10 +136,10 @@ export function renderProgress(panel, job) {
     sub = running ? t('export.phase.workingSub') : job.error || (job.status === 'succeeded' ? t('export.phase.readySub') : '');
   } else {
     const titles = {prepare: job.guitar_split ? t('sep.phase.prepareGuitar') : t('sep.phase.prepareNormal'), load: job.phase === 'download' ? t('sep.phase.downloadModel') : t('sep.phase.loadModel'),
-      download: t('sep.phase.downloadYoutube'), separate: job.guitar_split ? t('sep.phase.separateGuitar') : t('sep.phase.separateNormal'),
-      guitar: t('sep.phase.splitGuitar'), finalize: youtube ? t('sep.phase.finalizeYoutube') : t('sep.phase.finalizeNormal')};
+      download: t('sep.phase.downloadYoutube'), separate: job.drum_split ? t('drums.running') : job.guitar_split ? t('sep.phase.separateGuitar') : t('sep.phase.separateNormal'),
+      drums: t('drums.running'), guitar: t('sep.phase.splitGuitar'), finalize: youtube ? t('sep.phase.finalizeYoutube') : t('sep.phase.finalizeNormal')};
     const subs = {prepare: t('sep.sub.prepare'), load: job.phase === 'download' ? t('sep.sub.loadDownloading') : t('sep.sub.load'),
-      download: t('sep.sub.download'), separate: t('sep.sub.separate'), guitar: t('sep.sub.splitGuitar'), finalize: t('sep.sub.finalize')};
+      drums: t('plan.warn.drumSlow'), download: t('sep.sub.download'), separate: t('sep.sub.separate'), guitar: t('sep.sub.splitGuitar'), finalize: t('sep.sub.finalize')};
     const ended = {succeeded: youtube ? t('sep.ended.downloadComplete') : t('sep.ended.separationComplete'), failed: youtube ? t('sep.ended.downloadFailed') : t('sep.ended.separationFailed'), cancelled: t('progress.cancelled')};
     title = job.status === 'cancelling' ? t('progress.stopping') : running ? titles[phase] || t('progress.working') : ended[job.status];
     sub = running ? subs[phase] || '' : job.error || (job.status === 'succeeded' ? t('sep.readySub') : '');

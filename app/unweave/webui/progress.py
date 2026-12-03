@@ -8,7 +8,7 @@ TQDM = re.compile(r"(\d{1,3})%\|[^|]*\|[^\[]*\[([\d:]+)<([\d:]+|\?)")
 GUITAR_PROGRESS = re.compile(r"^Guitar split (\d{1,3})%")
 # (marker printed by the CLI, phase, overall progress when the phase starts)
 # Prepare/load are short on a warm run — keep their floors small so inference owns the bar.
-PHASE_MARKERS = (("Preparing audio", "prepare", 1), ("Loading model", "load", 3),
+PHASE_MARKERS = (("Separating with DrumSep", "drums", 5), ("Preparing audio", "prepare", 1), ("Loading model", "load", 3),
                  ("Downloading ", "download", 3), ("Separating with", "separate", 5),
                  ("Splitting guitar", "guitar", 5), ("Writing stems", "finalize", 96),
                  ("Exporting stems", "export", 2), ("Exported ", "finalize", 96))
@@ -54,6 +54,16 @@ def apply_time_weighted_progress(job: dict, percent: int, spent: float,
     replace the ratio. The first guitar ticks often have spent≈0 (sample
     clock just reset), so keep the prior until spent is meaningful.
     """
+    if job.get('split_drums'):
+        count = int(job.get('pass_count') or 2)
+        index = int(job.get('pass_index') or 1)
+        job['progress'] = max(job['progress'], 5 + 90 * (index - 1 + percent / 100) / count)
+        job['step_eta'] = max(0, remaining)
+        job['step_eta_at'] = time.time()
+        job['eta'] = max(0, remaining) + FINALIZE_FUDGE if index == count else None
+        job['eta_at'] = time.time()
+        job['eta_estimated'] = False
+        return
     low, high = SEPARATE_RANGE
     split = bool(job.get("split_leaves"))
     on_guitar = guitar or job.get("phase") == "guitar"
@@ -121,14 +131,16 @@ def track_progress(job: dict, line: str) -> bool:
             # pass is visibly its own stage rather than a stalled first one.
             # Only stages that report real sub-progress reset the ring; prepare/
             # load/save keep the finished value so it never jumps back to 0.
-            if phase in {"separate", "guitar", "download", "export"}:
+            if phase in {"separate", "guitar", "drums", "download", "export"}:
                 job["step_progress"] = 0
                 job["step_eta"] = None
+            if phase == 'drums':
+                job['pass_index'] = 2 + int(bool(job.get('split_leaves'))) if job.get('split_drums') else 1
             if phase == "guitar":
                 lock_demucs_elapsed(job)
                 job["pass_index"] = max(int(job.get("pass_index") or 1), 2)
                 job["progress"] = max(job["progress"], SEPARATE_RANGE[0])
-            if phase in {"separate", "guitar"}:
+            if phase in {"separate", "guitar", "drums"}:
                 job["phase_started"] = time.time()
             if phase in {"finalize", "download"}:
                 job["eta"] = None
@@ -139,12 +151,12 @@ def track_progress(job: dict, line: str) -> bool:
     step = bar or guitar
     if not step:
         return False
-    if job["phase"] in {"separate", "guitar"}:
+    if job["phase"] in {"separate", "guitar", "drums"}:
         # Time the ETA extrapolation from the start of *this* pass. Measuring from
         # the start of the phase made the guitar pass inherit the whole Demucs run:
         # at 15% of the split it reported that Demucs' minutes had to be repeated
         # for the remaining 85%, so TIME LEFT swelled to ~12 minutes.
-        sample = "guitar" if guitar else "demucs"
+        sample = "drums" if job["phase"] == "drums" else "guitar" if guitar else "demucs"
         if job.get("sample") != sample:
             if sample == "guitar":
                 lock_demucs_elapsed(job)

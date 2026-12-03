@@ -15,6 +15,8 @@ export const STEM_ORDER = STEMS.map(([id]) => id);
 export const GROUP_STEM = 'other';
 export const GUITAR = 'guitar';
 export const LEAF_ORDER = ['lead', 'rhythm'];
+export const DRUM_LEAF_ORDER = ['kick', 'snare', 'toms', 'hh', 'ride', 'crash'];
+const ALL_LEAVES = [...LEAF_ORDER, ...DRUM_LEAF_ORDER];
 // Model outputs that exist before any grouping. `lead`/`rhythm` are produced by
 // the guitar split, not by Demucs.
 const MODEL_STEMS = [...STEM_ORDER];
@@ -24,17 +26,19 @@ const EMPTY = Object.freeze([]);
 /** Collapse the mutable sets into the single legal shape. The ONLY place rules live. */
 function normalize(plan) {
   // Leaves are a product of the split, never an input: the Split control owns them.
-  for (const id of LEAF_ORDER) plan.enabled.delete(id);
+  for (const id of ALL_LEAVES) plan.enabled.delete(id);
   // Dropping a stem also drops it out of the group — you cannot fold in silence.
   // Leaves are exempt: they live only in `grouped`, never in `enabled`.
   for (const id of [...plan.grouped]) {
-    if (!LEAF_ORDER.includes(id) && !plan.enabled.has(id)) plan.grouped.delete(id);
+    if (!ALL_LEAVES.includes(id) && !plan.enabled.has(id)) plan.grouped.delete(id);
   }
   // `other` is the destination, so it is folded in whenever it exists.
   if (plan.enabled.has(GROUP_STEM)) plan.grouped.add(GROUP_STEM);
   else plan.grouped.delete(GROUP_STEM);
   // Splitting needs the guitar as an input, so a folded or dropped guitar cannot split.
   if (!plan.enabled.has(GUITAR) || isGrouped(plan, GUITAR)) plan.split = false;
+  if (!plan.enabled.has('drums') || isGrouped(plan, 'drums')) plan.splitDrums = false;
+  for (const id of DRUM_LEAF_ORDER) if (!plan.splitDrums) plan.grouped.delete(id);
   // A merged leaf is meaningless once the split is off.
   for (const id of LEAF_ORDER) if (!plan.split) plan.grouped.delete(id);
   return plan;
@@ -45,6 +49,7 @@ export function createPlan(initial = {}) {
     enabled: new Set(initial.enabled ?? DEFAULT_STEMS),
     grouped: new Set(initial.grouped ?? EMPTY),
     split: Boolean(initial.split),
+    splitDrums: Boolean(initial.splitDrums),
   });
 }
 
@@ -72,7 +77,23 @@ export function isGrouped(plan, id) {
 export function fromRequest(request = {}) {
   const grouped = new Set(request.group || []);
   const enabled = new Set([...(request.stems || []), ...grouped]);
-  return createPlan({enabled, grouped, split: Boolean(request.split ?? request.guitar_split)});
+  if (request.split_drums) enabled.add('drums');
+  if (request.split ?? request.guitar_split) enabled.add(GUITAR);
+  return createPlan({enabled, grouped, splitDrums: Boolean(request.split_drums), split: Boolean(request.split ?? request.guitar_split)});
+}
+
+/** Recover the requested inputs from published outputs. `other` can be a
+ * mix destination even when the model's residual was deliberately excluded. */
+export function storedRequest(separation = {}) {
+  const group = Array.isArray(separation.group) ? separation.group : [];
+  if (!group.length && !separation.drum_split && !separation.lead_rhythm_split) return null;
+  const stems = Array.isArray(separation.stems) ? separation.stems : [];
+  return {
+    stems: stems.filter(name => !group.includes(name) && !(name === 'other' && group.length)),
+    group,
+    split: Boolean(separation.lead_rhythm_split),
+    split_drums: Boolean(separation.drum_split),
+  };
 }
 
 export function isSplitActive(plan) {
@@ -100,16 +121,22 @@ export function setSplit(plan, on) {
   return normalize(plan);
 }
 
+export function setDrumSplit(plan, on) {
+  plan.splitDrums = Boolean(on);
+  return normalize(plan);
+}
+
 export function clone(plan) {
-  return createPlan({enabled: plan.enabled, grouped: plan.grouped, split: plan.split});
+  return createPlan({enabled: plan.enabled, grouped: plan.grouped, split: plan.split, splitDrums: plan.splitDrums});
 }
 
 /** Every derived value the UI needs, computed once. */
 export function describePlan(plan) {
   const enabled = STEM_ORDER.filter(id => plan.enabled.has(id));
   const split = isSplitActive(plan);
-  const leaves = split ? LEAF_ORDER : [];
-  const own = enabled.filter(id => !isGrouped(plan, id));
+  const splitDrums = Boolean(plan.splitDrums);
+  const leaves = [...(split ? LEAF_ORDER : []), ...(splitDrums ? DRUM_LEAF_ORDER : [])];
+  const own = enabled.filter(id => !isGrouped(plan, id) && !(splitDrums && id === 'drums') && !(split && id === GUITAR));
   const grouped = enabled.filter(id => isGrouped(plan, id) && id !== GROUP_STEM);
   const ownLeaves = leaves.filter(id => !plan.grouped.has(id));
   const groupedLeaves = leaves.filter(id => plan.grouped.has(id));
@@ -124,16 +151,17 @@ export function describePlan(plan) {
   // the guitar whenever the split needs it as an input.
   const computed = new Set([...own, ...members.filter(id => MODEL_STEMS.includes(id))]);
   if (split) computed.add(GUITAR);
+  if (splitDrums) computed.add('drums');
   const model = computed.size > 0 && [...computed].every(id => id === 'vocals')
     ? 'vocal' : 'six-stem';
   return {
-    enabled, split, leaves, own, grouped, ownLeaves, groupedLeaves, members,
+    enabled, split, splitDrums, leaves, own, grouped, ownLeaves, groupedLeaves, members,
     computed: [...computed], ownCount, files,
     // The six-stem model always produces all six stems in one pass; the plan then
     // keeps some and discards the rest, so the pass count is what it costs, not
     // how many files survive.
     computedCount: model === 'vocal' ? computed.size : MODEL_STEMS.length,
-    passes: split ? 2 : 1,
+    passes: 1 + Number(split) + Number(splitDrums),
     model,
     silent: files === 0,
   };
@@ -149,6 +177,7 @@ export function steps(plan) {
   return [
     {id: 'separate', skipped: false, model: d.model},
     {id: 'split', skipped: !d.split},
+    ...(d.splitDrums ? [{id: 'drums', skipped: false}] : []),
     {id: 'mix', skipped: !mixNeeded},
   ];
 }
@@ -157,8 +186,9 @@ export function warnings(plan) {
   const d = describePlan(plan);
   const notes = [];
   if (d.members.length >= 3) notes.push({id: 'peak', count: d.members.length});
-  if (d.split && d.leaves.every(id => plan.grouped.has(id))) notes.push({id: 'leavesBothGrouped'});
+  if (d.split && LEAF_ORDER.every(id => plan.grouped.has(id))) notes.push({id: 'leavesBothGrouped'});
   if (d.split) notes.push({id: 'splitSlow'});
+  if (d.splitDrums) notes.push({id: 'drumSlow'});
   if (d.silent) notes.push({id: 'silent'});
   else if (!d.ownCount) notes.push({id: 'noOwnFiles'});
   else if (d.ownCount === 1 && d.files === 1 && !d.members.length) notes.push({id: 'singleFile'});
@@ -173,5 +203,6 @@ export function toRequest(plan) {
     stems: [...d.own, ...d.ownLeaves],
     group: [...d.members],
     split: d.split,
+    ...(d.splitDrums ? {split_drums: true} : {}),
   };
 }
