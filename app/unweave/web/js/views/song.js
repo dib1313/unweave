@@ -3,6 +3,7 @@ import {store, nav} from '../core/store.js';
 import {storedRequest} from '../features/plan-model.js';
 import {renderProgress} from '../features/progress.js';
 import {pickerValue, pickerValid, loadPlan} from '../features/picker.js';
+import {renderGuitarTests} from '../audio/split.js';
 import {loadAudio, player} from '../audio/audio.js';
 import {coverImage} from '../features/covers.js';
 import {ORIGINAL_FILE, EXPORT_FORMATS} from '../core/constants.js';
@@ -157,6 +158,7 @@ export function renderSong() {
   const showJob = !!job && (busyHere || ['failed', 'cancelled'].includes(job.status));
   $('job-panel').hidden = !showJob;
   if (showJob) renderProgress($('job-panel'), job);
+  renderGuitarTests(project);
   const hasStems = project.stems.length > 0;
   const showPlayer = (hasStems || !!project.original) && !busyHere;
   $('mixer').hidden = !showPlayer;

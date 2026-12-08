@@ -42,6 +42,9 @@ def parser() -> argparse.ArgumentParser:
     guitar.add_argument("--cache", type=Path, default=Path(".sound-razor/models"))
     guitar.add_argument("--replace-source", action="store_true",
                         help="Remove the guitar stem after a whole split, or mute the split section in it (it must be in --output)")
+    guitar.add_argument("--benchmark-device", choices=("cpu", "cuda"),
+                        help="Preserve the source, report timing and run on the chosen device.")
+    guitar.add_argument("--local-runtime", action="store_true", help=argparse.SUPPRESS)
     drums = commands.add_parser("split-drums", help="Split an existing drum stem into six kit pieces")
     drums.add_argument("--file", type=Path, required=True)
     drums.add_argument("--output", type=Path, required=True)
@@ -69,7 +72,16 @@ def main(argv: list[str] | None = None) -> int:
         trim = (args.start, args.end) if getattr(args, "start", None) is not None else None
         if args.command == "split-guitar":
             from .audio.guitar_split import split_guitar
-            result = [str(path) for path in split_guitar(args.file, args.output, args.cache, trim, args.replace_source)]
+            if args.benchmark_device and args.replace_source:
+                raise ValueError("A guitar benchmark must preserve its source.")
+            if args.benchmark_device and not args.local_runtime:
+                from .audio.guitar_benchmark import run_guitar_benchmark
+                paths = run_guitar_benchmark(args.file, args.output, args.cache, trim, args.benchmark_device)
+            else:
+                paths = split_guitar(args.file, args.output, args.cache, trim, args.replace_source,
+                                     device=args.benchmark_device or "cpu",
+                                     benchmark=args.benchmark_device is not None)
+            result = [str(path) for path in paths]
         elif args.command == "split-drums":
             from .audio.drum_split import split_drums
             result = [str(path) for path in split_drums(args.file, args.output, args.cache)]

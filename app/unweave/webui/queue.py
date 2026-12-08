@@ -207,6 +207,8 @@ class JobQueueMixin:
             return None
         busy = {job.get("project") for job in active if job.get("project")}
         for job in self.queue:
+            if job.get("guitar_benchmark") and any(j.get("guitar_benchmark") for j in active):
+                continue
             if job["kind"] == "setup":
                 # Wait for running jobs to drain; nothing queued after setup jumps it.
                 return None if active else job
@@ -294,7 +296,8 @@ class JobQueueMixin:
             return self._enqueue(job)
 
     def start(self, identifier: str, preset: str, stems=None, *, group=None,
-              split_leaves=False, guitar_split=False, trim=None, split_drums=False):
+              split_leaves=False, guitar_split=False, trim=None, split_drums=False,
+              guitar_benchmark=None):
         with self.lock:
             chosen_group = validate_group(group)
             chosen = ['lead', 'rhythm'] if guitar_split else plan_stems(preset, stems, chosen_group)
@@ -304,6 +307,8 @@ class JobQueueMixin:
                 raise ValueError("This project needs an unambiguous original audio file.")
             if (project / "stems").is_symlink():
                 raise ValueError("The stems folder must not be a symlink.")
+            if guitar_benchmark is not None and (not guitar_split or guitar_benchmark not in ("cpu", "cuda")):
+                raise ValueError("Choose CPU or NVIDIA GPU for the guitar benchmark.")
             if split_leaves and guitar_split:
                 raise ValueError("A split-only job cannot also split the guitar.")
             from ..audio.pipeline import model_request
@@ -312,7 +317,8 @@ class JobQueueMixin:
             elif split_drums:
                 raise ValueError("A guitar-only job cannot split drums.")
             return self._enqueue_separation(identifier, preset, chosen, chosen_group,
-                                            split_leaves, guitar_split, info, project, trim, split_drums)
+                                            split_leaves, guitar_split, info, project, trim, split_drums,
+                                            guitar_benchmark)
 
     def _start_trim(self, project, info, guitar_split, trim):
         if trim is None:
@@ -322,21 +328,22 @@ class JobQueueMixin:
             return parse_trim(trim, probe_duration(project / 'stems' / guitar), 2.0)
         return parse_trim(trim, probe_duration(project / info["original"]), 1.0)
 
-    def _validate_split_job(self, project, info):
+    def _validate_split_job(self, project, info, *, benchmark=False):
         guitar = stem_file(project / 'stems', 'guitar')
         if guitar not in {item['file'] for item in info['stems']}:
             raise ValueError('Separate the guitar track first.')
-        if any(p.is_symlink() or not p.is_file() for p in (project / 'stems').iterdir()):
+        if is_link_like(project / 'stems') or any(is_link_like(p) or not p.is_file()
+                                                  for p in (project / 'stems').iterdir()):
             raise ValueError('The stems folder must contain regular files only.')
-        if any((project / 'stems' / f'{name}{ext}').exists()
-               for name in ('lead', 'rhythm') for ext in ('.flac', '.wav')):
+        if not benchmark and any((project / 'stems' / f'{name}{ext}').exists()
+                                 for name in ('lead', 'rhythm') for ext in ('.flac', '.wav')):
             raise ValueError('This project already contains lead or rhythm tracks.')
         return project / 'stems' / guitar
 
     def _enqueue_separation(self, identifier, preset, chosen, chosen_group, split_leaves,
-                            guitar_split, info, project, trim, split_drums=False):
+                            guitar_split, info, project, trim, split_drums=False, guitar_benchmark=None):
         if guitar_split:
-            self._validate_split_job(project, info)
+            self._validate_split_job(project, info, benchmark=bool(guitar_benchmark))
         saved_trim = self._start_trim(project, info, guitar_split, trim)
         disk_need = self._separation_disk_need(project, info, guitar_split, split_leaves, saved_trim)
         if split_drums:
@@ -359,7 +366,7 @@ class JobQueueMixin:
                "_stems": chosen, "_group": chosen_group,
                "_split_leaves": bool(split_leaves), "_trim": saved_trim, "_disk_need": disk_need,
                # A split-only job updates the guitar stem itself (--replace-source).
-               "_replace_guitar": bool(split_leaves)}
+               "_replace_guitar": bool(split_leaves), "guitar_benchmark": guitar_benchmark}
         return self._enqueue(job)
 
     def _seconds(self, project, info, guitar_split, trim) -> float:
@@ -542,11 +549,23 @@ class JobQueueMixin:
                     job_logs.append(message)
                     raise RuntimeError(message)
                 self._expect_outputs(stage, stems, group)
+                report = None
+                if job.get("guitar_benchmark"):
+                    settings = stage / "separation.json"
+                    report = json.loads(settings.read_text(encoding="utf-8"))["guitar_benchmark"]
+                    (stage / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                    settings.unlink()
                 if job.get("_replace_guitar"):
                     self._drop_split_guitar(stage)
                 # Publish only a successful run; preserve the old stems on failure.
                 with self.lock:
                     if job["status"] == "cancelling":
+                        return
+                    if report is not None:
+                        destination = project / f"guitar-test-{job_id}"
+                        stage.rename(destination)
+                        job.update(status="succeeded", progress=100, step_progress=100, phase="done",
+                                   eta=0, guitar_report=report)
                         return
                     destination = project / "stems"
                     backup = Path(temporary) / "previous-stems"
@@ -597,6 +616,11 @@ class JobQueueMixin:
             return [*python, '-m', 'unweave', 'split-drums',
                     '--file', str(stage / drum), '--output', str(stage), '--cache', str(self.cache)]
         if job["kind"] == "split-guitar":
+            if job.get("guitar_benchmark"):
+                source = self._validate_split_job(project, describe_project(project), benchmark=True)
+                return [*python, '-m', 'unweave', 'split-guitar', '--file', str(source),
+                        '--output', str(stage), '--cache', str(self.cache),
+                        '--benchmark-device', job["guitar_benchmark"], *range_args]
             shutil.copytree(project / 'stems', stage)
             return [*python, '-m', 'unweave', 'split-guitar',
                     '--file', str(stage / stem_file(stage, 'guitar')), '--output', str(stage),

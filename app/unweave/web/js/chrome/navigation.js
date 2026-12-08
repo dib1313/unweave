@@ -106,6 +106,10 @@ function announceJob(job) {
       if (!dialogShows) notice(exportSummary(job), 'success');
       return;
     }
+    if (job.guitar_report) {
+      notice(t('guitarTest.results'), 'success');
+      return;
+    }
     store.stemsReady.add(job.project);
     const p = store.state.projects.find(x => x.id === job.project);
     notice(t('nav.songReadyNotice', {title: p?.title || t('nav.defaultSongTitle'), count: job.stems.length}), 'success');

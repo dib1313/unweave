@@ -2,10 +2,12 @@
 
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
 
+from ...fsutil import is_link_like
 from ...projects import cover_path, describe_project, project_path, save_metadata
 
 
@@ -48,7 +50,8 @@ def register(router, library):
         with library.lock:
             data = req.json_body()
             library.require_matching_root(data.get("root"))
-            return library.start(id, "guitar", guitar_split=True, trim=data.get("trim"))
+            return library.start(id, "guitar", guitar_split=True, trim=data.get("trim"),
+                                 guitar_benchmark=data.get("benchmark_device"))
 
     @router.post("/api/projects/{id}/split-drums")
     def split_drums(req, query, id, **_):
@@ -74,10 +77,12 @@ def register(router, library):
             name = data.get("target", "project")
             targets = {"project": project, "stems": project / "stems",
                        "exports": project / "exports"}
-            if name not in targets:
+            if isinstance(name, str) and re.fullmatch(r"guitar-test-[0-9a-f]{32}", name):
+                targets[name] = project / name
+            if not isinstance(name, str) or name not in targets:
                 raise ValueError("Unknown folder target.")
             target = targets[name]
-            if name in {"stems", "exports"} and (target.is_symlink() or not target.is_dir()):
+            if name != "project" and (is_link_like(target) or not target.is_dir()):
                 raise ValueError("Folder not found.")
             if os.name == "nt":
                 os.startfile(target)

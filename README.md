@@ -193,3 +193,21 @@ on demand rather than committed to this repository.
 A short synthetic-audio smoke test validates inference and file handling, not
 separation quality on real songs. Runtime depends strongly on the CPU/GPU and
 track duration. Test your own music before relying on the result.
+
+## Guitar CPU / NVIDIA GPU comparison
+
+Open the split dialog on the **Guitar** mixer track, choose an audio range and
+select **CPU** or **NVIDIA GPU** under **Test device**. Click **Run device test**
+and repeat with the same range on the other device. A 5–10 second section is a
+good starting point. Use **Guitar device test results** in the song view to
+compare the inference times and open the FLAC files and JSON report. The time
+includes chunk inference, transfers and blending, with model loading and writing
+measured outside that interval. The VRAM number is peak allocation reported by
+PyTorch, including model weights. A CUDA failure and CPU retry are shown in the
+report. Each run writes to a new guitar-test folder in the song directory.
+
+On Windows, the test reuses the Python environment from the Stage 1 Pascal probe
+at `%LOCALAPPDATA%\Unweave-CUDA-Test` (PyTorch 2.7.1 + CUDA 11.8), installing the
+audio dependencies there on first use. Both device tests use that same PyTorch
+build if the environment is present. The regular guitar split, the separation
+plan and the other models continue to use the standard app runtime.

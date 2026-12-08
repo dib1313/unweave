@@ -1,10 +1,12 @@
 """Reference-free lead guitar inference with the tested listra92 checkpoint."""
 import contextlib
+import hashlib
 import json
 import math
 from pathlib import Path
 import sys
 import tempfile
+from time import perf_counter
 from .model_cache import cached_download
 from .output_files import validate_outputs
 from .pipeline import parse_trim
@@ -46,8 +48,92 @@ def mute_section(guitar, start_frame: int, gain):
     return guitar
 
 
+def _infer(torch, model, mix, device):
+    if device.type == 'cuda':
+        torch.cuda.reset_peak_memory_stats(device)
+        # Keep the song, blending and accumulators on the host. Only one
+        # three-second FP32 chunk and the model live on the device at a time.
+        model.to(device)
+    # Same batch-one overlap/add procedure as the tested MSST generic demix.
+    chunk, step, fade = 132300, 66150, 13230
+    length = len(mix)
+    audio = torch.from_numpy(mix.T.copy())
+    padded = length > 2 * step
+    if padded:
+        audio = torch.nn.functional.pad(audio, (step, step), mode='reflect')
+    result = torch.zeros_like(audio)
+    counter = torch.zeros(audio.shape[-1])
+    window = torch.ones(chunk)
+    window[:fade] = torch.linspace(0, 1, fade)
+    window[-fade:] = torch.linspace(1, 0, fade)
+    label = torch.cuda.get_device_name(device) if device.type == 'cuda' else 'CPU'
+    print(f'Splitting guitar into lead and rhythm · 50% overlap · {label}', file=sys.stderr, flush=True)
+    started = perf_counter()
+    with torch.inference_mode():
+        for start in range(0, audio.shape[-1], step):
+            part = audio[:, start:start + chunk]
+            size = part.shape[-1]
+            part = torch.nn.functional.pad(part, (0, chunk-size), mode='reflect' if size > chunk//2 else 'constant')
+            prediction = model(part[None].to(device))[0, ..., :size].cpu()
+            blend = window.clone()
+            if start == 0:
+                blend[:fade] = 1
+            elif start + step >= audio.shape[-1]:
+                blend[-fade:] = 1
+            result[:, start:start+size] += prediction * blend[:size]
+            counter[start:start+size] += blend[:size]
+            print(f'Guitar split {min(100, round((start+step)/audio.shape[-1]*100))}%', file=sys.stderr, flush=True)
+        result /= counter
+    if padded:
+        result = result[:, step:-step]
+    lead = result.numpy().T
+    if lead.shape != mix.shape or not torch.isfinite(result).all().item():
+        raise RuntimeError('Guitar model produced invalid audio.')
+    return lead, {
+        'device': device.type, 'device_name': label,
+        'inference_seconds': round(perf_counter() - started, 3),
+        'peak_vram_mib': (round(torch.cuda.max_memory_allocated(device) / 2**20, 1)
+                          if device.type == 'cuda' else None),
+    }
+
+
+def _infer_with_fallback(torch, model, mix, requested, fallback_reason=None):
+    attempt = {}
+    if requested == 'cuda' and fallback_reason is None:
+        if torch.cuda.is_available():
+            # Prefer the GTX 1060 for this experiment on multi-GPU systems.
+            index = next((i for i in range(torch.cuda.device_count())
+                          if 'GTX 1060' in torch.cuda.get_device_name(i)), 0)
+            device = torch.device('cuda', index)
+            cuda_started = perf_counter()
+            try:
+                lead, report = _infer(torch, model, mix, device)
+            except RuntimeError as error:
+                # Retry only this inference on a fresh CPU result. The exception
+                # scope ends before the retry, releasing tensors in its traceback.
+                fallback_reason = str(error) or type(error).__name__
+            else:
+                return lead, report
+            attempt['cuda_attempt_seconds'] = round(perf_counter() - cuda_started, 3)
+            with contextlib.suppress(RuntimeError):
+                attempt['cuda_attempt_peak_mib'] = round(torch.cuda.max_memory_allocated(device) / 2**20, 1)
+            print(f'CUDA failed after {attempt["cuda_attempt_seconds"]:.2f}s: {fallback_reason}',
+                  file=sys.stderr, flush=True)
+            model.cpu()
+            torch.cuda.empty_cache()
+        else:
+            fallback_reason = 'CUDA is unavailable in this PyTorch runtime.'
+    if fallback_reason:
+        print(f'Falling back to CPU: {fallback_reason}', file=sys.stderr, flush=True)
+    lead, report = _infer(torch, model, mix, torch.device('cpu'))
+    if fallback_reason:
+        report.update(attempt, fallback_reason=fallback_reason)
+    return lead, report
+
+
 def split_guitar(source: Path, output: Path, cache: Path, trim=None,
-                 replace_source: bool = False) -> list[Path]:
+                 replace_source: bool = False, *, device='cpu', benchmark=False,
+                 fallback_reason=None) -> list[Path]:
     """Split `source` into lead.flac and rhythm.flac in `output`.
 
     With `replace_source`, the split also updates the guitar stem it came from, which
@@ -106,41 +192,18 @@ def split_guitar(source: Path, output: Path, cache: Path, trim=None,
         model = MelBandRoformer(**config)
         model.load_state_dict(torch.load(weights, map_location='cpu', weights_only=True), strict=True)
         model.eval()
-    # Same batch-one overlap/add procedure as the tested MSST generic demix.
-    chunk, step, fade = 132300, 66150, 13230
-    length = len(mix)
-    audio = torch.from_numpy(mix.T.copy())
-    padded = length > 2 * step
-    if padded:
-        audio = torch.nn.functional.pad(audio, (step, step), mode='reflect')
-    result = torch.zeros_like(audio)
-    counter = torch.zeros(audio.shape[-1])
-    window = torch.ones(chunk)
-    window[:fade] = torch.linspace(0, 1, fade)
-    window[-fade:] = torch.linspace(1, 0, fade)
-    print('Splitting guitar into lead and rhythm · 50% overlap · CPU', file=sys.stderr, flush=True)
-    with torch.inference_mode():
-        for start in range(0, audio.shape[-1], step):
-            part = audio[:, start:start + chunk]
-            size = part.shape[-1]
-            part = torch.nn.functional.pad(part, (0, chunk-size), mode='reflect' if size > chunk//2 else 'constant')
-            prediction = model(part[None])[0, ..., :size]
-            blend = window.clone()
-            if start == 0:
-                blend[:fade] = 1
-            elif start + step >= audio.shape[-1]:
-                blend[-fade:] = 1
-            result[:, start:start+size] += prediction * blend[:size]
-            counter[start:start+size] += blend[:size]
-            print(f'Guitar split {min(100, round((start+step)/audio.shape[-1]*100))}%', file=sys.stderr, flush=True)
-        result /= counter
-    if padded:
-        result = result[:, step:-step]
-    lead = result.numpy().T
-    if lead.shape != mix.shape or not np.isfinite(lead).all():
-        raise RuntimeError('Guitar model produced invalid audio.')
+    lead, report = _infer_with_fallback(torch, model, mix, device, fallback_reason)
     output.mkdir(parents=True, exist_ok=True)
     settings['lead_rhythm_split'] = {'model': 'listra92', 'sha256': MODEL_SHA256, 'overlap': 0.5}
+    if benchmark:
+        settings['guitar_benchmark'] = {
+            **report, 'requested': device, 'torch_version': str(torch.__version__),
+            'cuda_version': torch.version.cuda, 'threads': torch.get_num_threads(),
+            'duration_seconds': round(len(mix) / sr, 3),
+            'source_start_seconds': round(start_frame / sr, 3),
+            'input_sha256': hashlib.sha256(mix.tobytes()).hexdigest(),
+            'model_sha256': MODEL_SHA256,
+        }
     if local_trim is not None:
         settings['lead_rhythm_split']['trim'] = {
             'start': round(base + local_trim[0], 3),
