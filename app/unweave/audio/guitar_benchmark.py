@@ -8,14 +8,15 @@ import sys
 from .guitar_split import split_guitar
 
 # These match the Python 3.11 runtime from the GTX 1060 compatibility test.
+PASCAL_TORCH = '2.7.1+cu118'
 DEPENDENCIES = (
     'numpy==1.26.4', 'soundfile>=0.12,<1', 'librosa==0.11.0',
     'beartype>=0.18,<1', 'einops>=0.8,<1', 'audioread>=3,<4', 'packaging',
+    'rotary-embedding-torch>=0.8,<0.9',
 )
 CHECK_IMPORTS = (
-    "import numpy,soundfile,beartype,einops,audioread,packaging,torch; "
+    "import numpy,soundfile,beartype,einops,audioread,packaging,torch,rotary_embedding_torch; "
     "from librosa import filters; filters.mel(sr=44100,n_fft=2048); "
-    "assert torch.__version__ == '2.7.1+cu118'"
 )
 
 
@@ -31,14 +32,23 @@ def _pascal_runtime():
 def run_guitar_benchmark(source, output, cache, trim, device):
     python = _pascal_runtime()
     fallback = None
+    env = dict(os.environ, PYTHONNOUSERSITE='1', PYTHONIOENCODING='utf-8')
     if python:
-        env = dict(os.environ, PYTHONNOUSERSITE='1', PYTHONIOENCODING='utf-8')
+        version = subprocess.run(
+            [str(python), '-I', '-c', "from importlib.metadata import version; print(version('torch'))"],
+            env=env, capture_output=True, text=True, encoding='utf-8',
+        )
+        if version.returncode or version.stdout.strip() != PASCAL_TORCH:
+            python = None
+            if device == 'cuda':
+                fallback = f'The stage 1 runtime does not contain PyTorch {PASCAL_TORCH}.'
+    if python:
         probe = [str(python), '-I', '-c', CHECK_IMPORTS]
         if subprocess.run(probe, env=env, capture_output=True).returncode:
             print('Downloading guitar benchmark dependencies for the CUDA test runtime…',
                   file=sys.stderr, flush=True)
             subprocess.run([str(python), '-I', '-m', 'pip', 'install', '--only-binary=:all:',
-                            '--index-url', 'https://pypi.org/simple', *DEPENDENCIES],
+                            '--index-url', 'https://pypi.org/simple', f'torch=={PASCAL_TORCH}', *DEPENDENCIES],
                            env=env, check=True, stdout=sys.stderr)
             subprocess.run(probe, env=env, check=True, stdout=sys.stderr)
         # The installed app is a sibling of its own Python, not of the CUDA
@@ -53,7 +63,7 @@ def run_guitar_benchmark(source, output, cache, trim, device):
         subprocess.run(command, env=env, check=True, stdout=sys.stderr)
         return [output / name for name in ('lead.flac', 'rhythm.flac')]
 
-    if sys.platform == 'win32' and device == 'cuda':
+    if sys.platform == 'win32' and device == 'cuda' and fallback is None:
         fallback = 'The stage 1 Pascal Python runtime was not found in Unweave-CUDA-Test.'
     return split_guitar(source, output, cache, trim, device=device, benchmark=True,
                         fallback_reason=fallback)
