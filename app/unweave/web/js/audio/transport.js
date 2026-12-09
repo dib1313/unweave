@@ -23,10 +23,15 @@ $('reset-speed').onclick = () => {
   player.setPlaybackRate(1).catch(e => notice(e.message, 'error'));
 };
 $('reset-mix').onclick = () => { for (const t of player.tracks) { t.muted = false; t.solo = false; t.volume = 1; } player.updateMix(); renderTracks(); };
-document.addEventListener('keydown', e => {
-  if (store.view === 'song' && e.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(e.target.tagName) && !document.querySelector('dialog[open]')) {
-    e.preventDefault(); $('play').click();
-  }
+document.addEventListener('keydown', event => {
+  if (store.view !== 'song' || event.code !== 'Space' || $('transport').hidden || $('play').disabled
+      || event.isComposing || event.ctrlKey || event.altKey || event.metaKey
+      || document.querySelector('dialog[open]')) return;
+  const target = event.target;
+  if (target.isContentEditable || target.closest?.('textarea, input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button])')) return;
+  // Consume Space even on a focused mixer control, including repeated keydowns.
+  event.preventDefault();
+  if (!event.repeat) $('play').click();
 });
 window.addEventListener('resize', () => { if (player.tracks.length) { renderTracks(); syncTrackControls(); } });
 
