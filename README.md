@@ -198,7 +198,8 @@ track duration. Test your own music before relying on the result.
 
 **Advanced plan** offers **GPU with CPU fallback** (default), **CPU only** and
 **NVIDIA GPU only** for the initial separation and each enabled split. The
-standalone guitar and DrumSep dialogs offer the same choices. Open **Process
+quick picker (including Vocals + Instrumental) and standalone guitar and DrumSep
+dialogs offer the same choices. Open **Process
 log** during or after the job to see the `Device |` lines. Automatic mode
 retries only the failed model pass. GPU-only stops the job on a GPU error.
 

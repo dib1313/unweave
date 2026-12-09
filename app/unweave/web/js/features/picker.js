@@ -4,6 +4,7 @@ import {nav} from '../core/store.js';
 import {t, onLangChange} from '../core/i18n.js';
 import {fromRequest, fromSelection, describePlan} from './plan-model.js';
 import {openPlanDialog} from './plan.js';
+import {deviceSelect} from './device.js';
 
 /* ---------- stem picker ----------
    Two modes share one container: the quick grid, and an advanced plan whose
@@ -40,7 +41,9 @@ export function buildPicker(container) {
     grid.append(label);
   }
   const help = el('p', 'hint', t('picker.hint', {other: t('stem.other')}));
-  container.append(presets, grid, help, advancedRow(), openRow());
+  const device = deviceSelect('devices.separation').label;
+  device.dataset.quickDevice = '';
+  container.append(presets, grid, help, device, advancedRow(), openRow());
   container.onchange = () => { syncPicker(container); nav.render(); };
   container.querySelector('[data-plan-open]').onclick = () => editPlan(container);
   container.querySelector('[data-plan-clear]').onclick = () => { plans.delete(container.id); syncPicker(container); nav.render(); };
@@ -74,6 +77,7 @@ function advancedRow() {
 async function editPlan(container) {
   const current = plans.get(container.id);
   const initial = current ? fromRequest(current) : fromSelection(quickSelection(container));
+  if (!current) initial.devices.separation = container.querySelector('[data-quick-device] select').value;
   const request = await openPlanDialog({initial, title: t('plan.title')});
   if (!request) return;
   plans.set(container.id, request);
@@ -100,6 +104,11 @@ function translatePicker(container) {
     label.querySelector('.stem-label').textContent = t(STEMS[i][1]);
   });
   container.querySelector('.hint').textContent = t('picker.hint', {other: t('stem.other')});
+  const previous = container.querySelector('[data-quick-device]');
+  const device = deviceSelect('devices.separation', previous.querySelector('select').value).label;
+  device.dataset.quickDevice = '';
+  device.hidden = previous.hidden;
+  previous.replaceWith(device);
   container.querySelector('[data-plan-open]').textContent = t('plan.open');
   container.querySelector('[data-plan-edit]').textContent = t('plan.edit');
   container.querySelector('[data-plan-clear]').textContent = t('plan.toQuick');
@@ -115,6 +124,7 @@ export function syncPicker(container) {
   container.querySelector('.stem-grid').hidden = advanced || !custom;
   container.querySelector('.hint').hidden = advanced || !custom;
   container.querySelector('.plan-open-row').hidden = advanced;
+  container.querySelector('[data-quick-device]').hidden = advanced;
   const summary = container.querySelector('.plan-summary');
   summary.hidden = !advanced;
   if (advanced) {
@@ -124,7 +134,10 @@ export function syncPicker(container) {
 }
 
 /** Seed a container from a project's saved plan; null returns it to the quick grid. */
-export function loadPlan(container, request) {
+export function loadPlan(container, request, separation = {}) {
+  const preset = separation.stems?.includes('instrumental') ? 'vocals' : 'custom';
+  container.querySelector(`input[type=radio][value="${preset}"]`).checked = true;
+  container.querySelector('[data-quick-device] select').value = separation.devices?.separation || 'auto';
   if (request) plans.set(container.id, request);
   else plans.delete(container.id);
   syncPicker(container);
@@ -136,6 +149,7 @@ export function pickerValue(container) {
   return {
     preset: container.querySelector('input[type=radio]:checked').value,
     stems: quickSelection(container),
+    devices: {separation: container.querySelector('[data-quick-device] select').value},
   };
 }
 

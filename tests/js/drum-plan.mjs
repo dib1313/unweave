@@ -45,3 +45,5 @@ devicePlan.devices.drums = 'cpu';
 assert.deepEqual(fromRequest(toRequest(devicePlan)).devices, devicePlan.devices);
 assert.deepEqual(fromRequest(storedRequest({stems: toRequest(devicePlan).stems,
   drum_split: {}, lead_rhythm_split: {}, devices: devicePlan.devices})).devices, devicePlan.devices);
+
+assert.equal(storedRequest({stems: ['vocals', 'instrumental'], devices: {separation: 'cuda'}}), null);

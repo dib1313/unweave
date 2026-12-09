@@ -94,6 +94,7 @@ export function storedRequest(separation = {}) {
   const hasDeviceChoice = Object.values(separation.devices || {}).some(mode => mode !== 'auto');
   if (!group.length && !hasDeviceChoice && !separation.drum_split && !separation.lead_rhythm_split) return null;
   const stems = Array.isArray(separation.stems) ? separation.stems : [];
+  if (stems.includes('instrumental')) return null; // The karaoke preset lives in the quick picker.
   return {
     stems: stems.filter(name => !group.includes(name) && !(name === 'other' && group.length)),
     group,

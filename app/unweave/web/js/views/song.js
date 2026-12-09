@@ -175,7 +175,7 @@ export function renderSong() {
   // refresh never discards a plan the user is still editing.
   if (store.songPlanFor !== store.selected) {
     store.songPlanFor = store.selected;
-    loadPlan($('song-stems'), storedPlan(project));
+    loadPlan($('song-stems'), storedPlan(project), project.separation);
   }
   $('separate').disabled = !project.original || busyHere || !pickerValid($('song-stems'));
   $('separate').textContent = queueBusy() && !busyHere ? t('start.addToQueue') : hasStems ? t('song.separateAgain') : t('song.separateStemsButton');
