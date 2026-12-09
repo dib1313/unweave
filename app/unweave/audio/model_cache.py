@@ -139,12 +139,32 @@ def cached_download(url: str, destination: Path, expected_sha256: str | None = N
     return destination
 
 
-def create_separator(**settings):
+def create_separator(*, device="cpu", **settings):
     # Must precede audio-separator's ONNX Runtime import on macOS.
     os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     from audio_separator.separator import Separator
 
     class CachedSeparator(Separator):
+        def setup_torch_device(self, system_info):
+            from .device_pass import torch_device
+            self.torch_device_cpu = torch_device('cpu')
+            self.torch_device = torch_device(device)
+            # For MDX on CUDA, convert the original graph to PyTorch below.
+            # This keeps the same segment size and avoids ONNX silently using CPU.
+            self.onnx_execution_provider = ['CPUExecutionProvider']
+
+        def load_model(self, model_filename):
+            super().load_model(model_filename)
+            instance = self.model_instance
+            if device == 'cuda' and getattr(instance, 'uses_pytorch_inference', None) is False:
+                import onnx
+                import onnx2torch
+                graph = onnx.load(instance.model_path)
+                instance.model_run = onnx2torch.convert(graph).to(self.torch_device).eval()
+                instance.uses_pytorch_inference = True
+            if instance.torch_device.type != device:
+                raise RuntimeError(f'Model selected {instance.torch_device.type} instead of {device}.')
+
         def download_file_if_not_exists(self, url, output_path):
             destination = Path(output_path).absolute()
             if destination.parent.resolve() != Path(self.model_file_dir).resolve():

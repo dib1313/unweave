@@ -483,3 +483,21 @@
   justify-content: flex-end;
   margin-top: 8px;
 }
+
+.model-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-block: 6px;
+}
+
+.model-device select {
+  max-width: 100%;
+  padding: 4px 6px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+}

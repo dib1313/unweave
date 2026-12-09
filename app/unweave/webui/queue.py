@@ -15,6 +15,7 @@ import time
 import uuid
 
 from ..projects import describe_project, import_project, metadata_fields, project_path, stem_file
+from ..audio.device_pass import device_modes
 from ..audio.sources import youtube_url, youtube_command
 from ..audio.pipeline import probe_duration, parse_trim
 from ..audio.exports import FORMATS, export_stems
@@ -207,7 +208,7 @@ class JobQueueMixin:
             return None
         busy = {job.get("project") for job in active if job.get("project")}
         for job in self.queue:
-            if job.get("guitar_benchmark") and any(j.get("guitar_benchmark") for j in active):
+            if self._may_use_gpu(job) and any(self._may_use_gpu(j) for j in active):
                 continue
             if job["kind"] == "setup":
                 # Wait for running jobs to drain; nothing queued after setup jumps it.
@@ -216,6 +217,19 @@ class JobQueueMixin:
                 continue
             return job
         return None
+
+    @staticmethod
+    def _may_use_gpu(job):
+        modes = job.get("devices")
+        if not modes:
+            return job.get("guitar_benchmark") == "cuda"
+        if job["kind"] == "split-guitar":
+            return modes["guitar"] != "cpu"
+        if job["kind"] == "split-drums":
+            return modes["drums"] != "cpu"
+        return (modes["separation"] != "cpu"
+                or job.get("split_leaves") and modes["guitar"] != "cpu"
+                or job.get("split_drums") and modes["drums"] != "cpu")
 
     def _finish(self, job: dict):
         """Mark a job finished once. Caller holds the lock. Idempotent."""
@@ -269,8 +283,9 @@ class JobQueueMixin:
                     self.process = None
             self._job_done.set()
 
-    def start_drum_split(self, identifier):
+    def start_drum_split(self, identifier, device="auto"):
         from ..audio.drum_split import DRUM_STEMS
+        modes = device_modes({"drums": device})
         with self.lock:
             project = project_path(self.require_root(), identifier)
             info = describe_project(project)
@@ -288,7 +303,7 @@ class JobQueueMixin:
             require_free_space(project, disk_need)
             job = {"id": uuid.uuid4().hex, "kind": "split-drums", "project": identifier,
                    "status": "queued", "started": time.time(), "finished": None, "error": None,
-                   "drum_split": True, "stems": list(DRUM_STEMS), "group": [],
+                   "drum_split": True, "devices": modes, "stems": list(DRUM_STEMS), "group": [],
                    "phase": "prepare", "progress": 0, "step_progress": 0,
                    "eta": None, "step_eta": None, "pass_count": 1, "pass_index": 1,
                    "_project": project, "_original": info["original"],
@@ -297,7 +312,8 @@ class JobQueueMixin:
 
     def start(self, identifier: str, preset: str, stems=None, *, group=None,
               split_leaves=False, guitar_split=False, trim=None, split_drums=False,
-              guitar_benchmark=None):
+              guitar_benchmark=None, devices=None):
+        modes = device_modes(devices)
         with self.lock:
             chosen_group = validate_group(group)
             chosen = ['lead', 'rhythm'] if guitar_split else plan_stems(preset, stems, chosen_group)
@@ -318,7 +334,7 @@ class JobQueueMixin:
                 raise ValueError("A guitar-only job cannot split drums.")
             return self._enqueue_separation(identifier, preset, chosen, chosen_group,
                                             split_leaves, guitar_split, info, project, trim, split_drums,
-                                            guitar_benchmark)
+                                            guitar_benchmark, modes)
 
     def _start_trim(self, project, info, guitar_split, trim):
         if trim is None:
@@ -341,7 +357,7 @@ class JobQueueMixin:
         return project / 'stems' / guitar
 
     def _enqueue_separation(self, identifier, preset, chosen, chosen_group, split_leaves,
-                            guitar_split, info, project, trim, split_drums=False, guitar_benchmark=None):
+                            guitar_split, info, project, trim, split_drums=False, guitar_benchmark=None, devices=None):
         if guitar_split:
             self._validate_split_job(project, info, benchmark=bool(guitar_benchmark))
         saved_trim = self._start_trim(project, info, guitar_split, trim)
@@ -357,7 +373,7 @@ class JobQueueMixin:
                "project": identifier, "status": "queued",
                "started": time.time(), "finished": None, "error": None,
                "preset": preset, "stems": chosen, "group": chosen_group or [],
-               "guitar_split": guitar_split, "split_leaves": bool(split_leaves), "split_drums": bool(split_drums),
+               "guitar_split": guitar_split, "devices": device_modes(devices), "split_leaves": bool(split_leaves), "split_drums": bool(split_drums),
                "trim": {"start": saved_trim[0], "end": saved_trim[1]} if saved_trim else None,
                "phase": "prepare", "progress": 0, "step_progress": 0, "eta": None,
                "step_eta": None, "step_eta_at": None, "eta_estimated": False,
@@ -600,6 +616,7 @@ class JobQueueMixin:
         # A native crash (torch/onnxruntime access violation) otherwise kills the CLI with
         # no traceback; faulthandler prints the Python stack into the job log first.
         python = [sys.executable, "-X", "faulthandler"]
+        modes = device_modes(job.get("devices"))
         if job["kind"] == "split-drums":
             # Revalidate after waiting in the queue, before copying user files.
             from ..audio.drum_split import DRUM_STEMS
@@ -614,7 +631,8 @@ class JobQueueMixin:
                 raise ValueError("This project already contains drum pieces.")
             shutil.copytree(directory, stage)
             return [*python, '-m', 'unweave', 'split-drums',
-                    '--file', str(stage / drum), '--output', str(stage), '--cache', str(self.cache)]
+                    '--file', str(stage / drum), '--output', str(stage), '--cache', str(self.cache),
+                    '--device', modes['drums']]
         if job["kind"] == "split-guitar":
             if job.get("guitar_benchmark"):
                 source = self._validate_split_job(project, describe_project(project), benchmark=True)
@@ -624,7 +642,7 @@ class JobQueueMixin:
             shutil.copytree(project / 'stems', stage)
             return [*python, '-m', 'unweave', 'split-guitar',
                     '--file', str(stage / stem_file(stage, 'guitar')), '--output', str(stage),
-                    '--cache', str(self.cache), '--replace-source', *range_args]
+                    '--cache', str(self.cache), '--replace-source', '--device', modes['guitar'], *range_args]
         command = [*python, "-m", "unweave", "separate", "--file", str(project / original),
                    "--output", str(stage), "--cache", str(self.cache)]
         if group is not None:
@@ -639,6 +657,8 @@ class JobQueueMixin:
             command += ["--split-guitar"]
         if job.get("split_drums"):
             command += ["--split-drums"]
+        for name, mode in modes.items():
+            command.extend([f"--{name}-device", mode])
         return command + range_args
 
     @staticmethod

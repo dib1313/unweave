@@ -257,7 +257,6 @@
         <div id="project-warning" class="alert" hidden></div>
 
         <section id="job-panel" class="progress-view" hidden aria-live="polite"></section>
-        <section id="guitar-test-results" class="card" hidden aria-live="polite"></section>
 
         <section id="resep-panel" class="card resep-card" hidden>
           <div class="panel-header">
@@ -363,13 +362,9 @@
       <p class="dialog-sub" data-i18n="dialog.split.sub">Choose a section of the guitar track for the lead and rhythm split. Splitting the whole track replaces the guitar stem with lead and rhythm. Splitting a section mutes that section in the guitar stem, so the three tracks play back as the original.</p>
       <div id="split-trim"></div>
       <div id="split-chip" class="trim-chip" hidden></div>
-      <div class="dialog-sub">
-        <label for="guitar-test-device" data-i18n="guitarTest.device">Test device</label>
-        <select id="guitar-test-device"><option value="cpu">CPU</option><option value="cuda">NVIDIA GPU</option></select>
-        <p class="hint" data-i18n="guitarTest.hint">Run the same range on each device. Test files go into separate folders and the guitar in your mixer stays available.</p>
-      </div>
+      <div id="guitar-device" class="dialog-sub"></div>
       <p id="split-error" class="form-error" role="alert"></p>
-      <div class="dialog-footer"><button type="button" class="btn btn-ghost close-dialog" data-i18n="setup.cancel">Cancel</button><button id="guitar-test-submit" type="submit" class="btn btn-ghost" data-i18n="guitarTest.run">Run device test</button><button id="split-submit" type="submit" class="btn btn-primary" data-i18n="dialog.split.submit">Split into lead &amp; rhythm</button></div>
+      <div class="dialog-footer"><button type="button" class="btn btn-ghost close-dialog" data-i18n="setup.cancel">Cancel</button><button id="split-submit" type="submit" class="btn btn-primary" data-i18n="dialog.split.submit">Split into lead &amp; rhythm</button></div>
     </form>
   </dialog>
 
@@ -395,6 +390,7 @@
         <section class="plan-run">
           <h3 data-i18n="plan.runsHeading">Run schedule</h3>
           <ol id="plan-run-list"></ol>
+          <div id="plan-devices"></div>
           <p id="plan-run-total" class="plan-total"></p>
         </section>
         <div id="plan-warning" class="plan-warning" hidden>

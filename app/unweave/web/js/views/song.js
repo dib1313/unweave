@@ -3,7 +3,6 @@ import {store, nav} from '../core/store.js';
 import {storedRequest} from '../features/plan-model.js';
 import {renderProgress} from '../features/progress.js';
 import {pickerValue, pickerValid, loadPlan} from '../features/picker.js';
-import {renderGuitarTests} from '../audio/split.js';
 import {loadAudio, player} from '../audio/audio.js';
 import {coverImage} from '../features/covers.js';
 import {ORIGINAL_FILE, EXPORT_FORMATS} from '../core/constants.js';
@@ -155,10 +154,10 @@ export function renderSong() {
   // This song's own job; jobs for other songs only queue up behind it.
   const job = projectJob(store.selected);
   const busyHere = jobPending(job);
-  const showJob = !!job && (busyHere || ['failed', 'cancelled'].includes(job.status));
+  const showJob = !!job && (busyHere || ['failed', 'cancelled'].includes(job.status)
+    || (job.status === 'succeeded' && ['separate', 'split-guitar', 'split-drums'].includes(job.kind)));
   $('job-panel').hidden = !showJob;
   if (showJob) renderProgress($('job-panel'), job);
-  renderGuitarTests(project);
   const hasStems = project.stems.length > 0;
   const showPlayer = (hasStems || !!project.original) && !busyHere;
   $('mixer').hidden = !showPlayer;

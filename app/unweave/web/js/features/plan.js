@@ -3,6 +3,7 @@
    so this file holds no policy and no colour literals. */
 import {PLAN_META, STEMS, LEAVES, DRUM_LEAVES} from '../core/constants.js';
 import {t} from '../core/i18n.js';
+import {deviceSelect} from './device.js';
 import {clone, createPlan, describePlan, isGrouped, setEnabled,
   setGrouped, setSplit, setDrumSplit, steps, toRequest, warnings} from './plan-model.js';
 
@@ -483,6 +484,13 @@ function renderRuns(plan) {
     return row;
   }));
 
+  const devicePanel = document.getElementById('plan-devices');
+  devicePanel.replaceChildren(...[['separation', true], ['guitar', described.split], ['drums', described.splitDrums]]
+    .filter(([, enabled]) => enabled).map(([stage]) => {
+      const {label, select} = deviceSelect(`devices.${stage}`, plan.devices[stage]);
+      select.onchange = () => { plan.devices[stage] = select.value; };
+      return label;
+    }));
   const passPill = document.getElementById('plan-pass-pill');
   passPill.textContent = t('plan.passes', {count: described.passes});
   passPill.className = `pill${described.passes > 1 ? ' warn' : ''}`;
@@ -555,6 +563,7 @@ export function openPlanDialog({initial, title} = {}) {
       draft.grouped = fresh.grouped;
       draft.split = fresh.split;
       draft.splitDrums = fresh.splitDrums;
+      draft.devices = fresh.devices;
       commit();
     };
     dialog.onclose = () => { if (!state.confirmed) finish(null); };

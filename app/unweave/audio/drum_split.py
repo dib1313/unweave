@@ -15,7 +15,7 @@ from ..tools import cpu_threads
 DRUM_STEMS = DRUM_LEAF_STEMS
 
 
-def split_drums(source: Path, output: Path, cache: Path) -> list[Path]:
+def split_drums(source: Path, output: Path, cache: Path, *, device="cpu") -> list[Path]:
     source, output = source.expanduser().resolve(), output.expanduser().resolve()
     if not source.is_file():
         raise ValueError('Separate the drums track first.')
@@ -44,11 +44,12 @@ def split_drums(source: Path, output: Path, cache: Path) -> list[Path]:
         with contextlib.redirect_stdout(sys.stderr):
             print('Loading model DrumSep', file=sys.stderr, flush=True)
             separator = create_separator(output_dir=str(stage), output_format='WAV', use_soundfile=True,
-                model_file_dir=str(cache), log_level=logging.WARNING,
+                model_file_dir=str(cache), log_level=logging.WARNING, device=device,
                 normalization_threshold=1.0, amplification_threshold=0.0,
                 mdxc_params={'batch_size': 1, 'overlap': 4, 'process_all_stems': True})
             separator.load_model(model_filename=DRUM_MODEL)
-            # Match the app's CPU policy; no dependency on a discrete GPU.
+            from .device_pass import log_device
+            log_device('DrumSep', separator.model_instance.torch_device)
             print('Separating with DrumSep: kick, snare, toms, hh, ride, crash', file=sys.stderr, flush=True)
             separator.separate(str(source), custom_output_names={s: s for s in DRUM_STEMS})
             del separator

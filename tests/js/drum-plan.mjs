@@ -38,3 +38,10 @@ assert.deepEqual(toRequest(fromRequest(saved)),toRequest(p));
 assert(!toRequest(fromRequest(saved)).group.includes('other'));
 const emptyGroupSaved = storedRequest({stems:['kick','snare','toms','hh','ride','crash'],group:[],drum_split:{}});
 assert.equal(toRequest(fromRequest(emptyGroupSaved)).split_drums,true);
+const devicePlan = createPlan({split: true, splitDrums: true});
+assert.deepEqual(devicePlan.devices, {separation: 'auto', guitar: 'auto', drums: 'auto'});
+devicePlan.devices.guitar = 'cuda';
+devicePlan.devices.drums = 'cpu';
+assert.deepEqual(fromRequest(toRequest(devicePlan)).devices, devicePlan.devices);
+assert.deepEqual(fromRequest(storedRequest({stems: toRequest(devicePlan).stems,
+  drum_split: {}, lead_rhythm_split: {}, devices: devicePlan.devices})).devices, devicePlan.devices);

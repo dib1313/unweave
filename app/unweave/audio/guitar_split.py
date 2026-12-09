@@ -66,6 +66,8 @@ def _infer(torch, model, mix, device):
     window = torch.ones(chunk)
     window[:fade] = torch.linspace(0, 1, fade)
     window[-fade:] = torch.linspace(1, 0, fade)
+    from .device_pass import log_device
+    log_device('Lead/Rhythm Guitar', device)
     label = torch.cuda.get_device_name(device) if device.type == 'cuda' else 'CPU'
     print(f'Splitting guitar into lead and rhythm · 50% overlap · {label}', file=sys.stderr, flush=True)
     started = perf_counter()
@@ -133,7 +135,7 @@ def _infer_with_fallback(torch, model, mix, requested, fallback_reason=None):
 
 def split_guitar(source: Path, output: Path, cache: Path, trim=None,
                  replace_source: bool = False, *, device='cpu', benchmark=False,
-                 fallback_reason=None) -> list[Path]:
+                 fallback_reason=None, strict_cuda=False) -> list[Path]:
     """Split `source` into lead.flac and rhythm.flac in `output`.
 
     With `replace_source`, the split also updates the guitar stem it came from, which
@@ -192,7 +194,11 @@ def split_guitar(source: Path, output: Path, cache: Path, trim=None,
         model = MelBandRoformer(**config)
         model.load_state_dict(torch.load(weights, map_location='cpu', weights_only=True), strict=True)
         model.eval()
-    lead, report = _infer_with_fallback(torch, model, mix, device, fallback_reason)
+    if strict_cuda:
+        from .device_pass import torch_device
+        lead, report = _infer(torch, model, mix, torch_device(device))
+    else:
+        lead, report = _infer_with_fallback(torch, model, mix, device, fallback_reason)
     output.mkdir(parents=True, exist_ok=True)
     settings['lead_rhythm_split'] = {'model': 'listra92', 'sha256': MODEL_SHA256, 'overlap': 0.5}
     if benchmark:

@@ -224,12 +224,12 @@ def require_runtime(youtube: bool) -> None:
                            '(or, from a dev checkout: pip install -e ".[youtube]").')
 
 
-def _run_demucs(model: str, normalized: Path, stage: Path, cache: Path) -> dict[str, Path]:
+def _run_demucs(model: str, normalized: Path, stage: Path, cache: Path, *, device="cpu") -> dict[str, Path]:
     print(f"Loading model {model}", file=sys.stderr, flush=True)
     # Upstream progress/prints must not corrupt the JSON result on stdout.
     with contextlib.redirect_stdout(sys.stderr):
         separator = create_separator(
-            output_dir=str(stage), output_format="FLAC",
+            output_dir=str(stage), output_format="FLAC", device=device,
             model_file_dir=str(cache), log_level=logging.WARNING,
             mdx_params={"hop_length": 1024, "segment_size": 256,
                         "overlap": 0.25, "batch_size": 1, "enable_denoise": False},
@@ -237,6 +237,8 @@ def _run_demucs(model: str, normalized: Path, stage: Path, cache: Path) -> dict[
                            "overlap": 0.25, "segments_enabled": True},
         )
         separator.load_model(model_filename=model)
+        from .device_pass import log_device
+        log_device(model, separator.model_instance.torch_device)
         print(f"Separating with {model}; model outputs: "
               f"{', '.join(MODEL_STEMS.get(model, ())) or 'all'}", file=sys.stderr)
         names = {stem: stem for stem in MODEL_STEMS.get(model, ())}
@@ -314,7 +316,8 @@ def resolve_plan(model: str | None, own, grouped, split_guitar: bool, split_drum
 def separate(source: str, output: Path | None = None, model: str | None = None,
              cache: Path = Path(".sound-razor/models"), youtube: bool = False,
              stems: list[str] | None = None, group: list[str] | None = None,
-             split_guitar: bool = False, trim=None, split_drums: bool = False) -> list[Path]:
+             split_guitar: bool = False, trim=None, split_drums: bool = False,
+             devices=None) -> list[Path]:
     """Separate `source`. `stems` get their own files; `group` is folded into
     other.flac and never written as a file of its own."""
     own = None if stems is None else tuple(dict.fromkeys(stems))
@@ -350,17 +353,30 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
         # temp-dir copy (one fewer full stem-set write per job).
         with tempfile.TemporaryDirectory(prefix=".stems-", dir=output) as staged:
             stage = Path(staged)
-            by_stem = _run_demucs(model, normalized, stage, cache)
+            from .device_pass import device_modes, run_pass
+            modes = device_modes(devices)
+            by_stem = (_run_demucs(model, normalized, stage, cache) if devices is None else
+                       run_pass('separation', normalized, stage, cache, modes['separation'], model=model))
             split_settings = {}
             if split_guitar:
-                by_stem.update(_run_guitar_split(by_stem, stage, cache))
+                if devices is None:
+                    results = _run_guitar_split(by_stem, stage, cache)
+                else:
+                    if "guitar" not in by_stem:
+                        raise RuntimeError("The plan needs a guitar stem from the first model.")
+                    results = run_pass('guitar', by_stem['guitar'], stage, cache, modes['guitar'])
+                by_stem.update(results)
                 split_settings = _read_settings(stage / settings.name)
             if split_drums:
                 from .drum_split import split_drums as split_kit
                 if "drums" not in by_stem:
                     raise RuntimeError("The plan needs a drums stem from the first model.")
-                paths = split_kit(by_stem['drums'], stage, cache)
-                by_stem.update({path.stem: path for path in paths})
+                if devices is None:
+                    paths = split_kit(by_stem['drums'], stage, cache)
+                    results = {path.stem: path for path in paths}
+                else:
+                    results = run_pass('drums', by_stem['drums'], stage, cache, modes['drums'])
+                by_stem.update(results)
                 split_settings = _read_settings(stage / settings.name)
             # Printed only once every inference pass is done: the guitar split is a
             # second pass that can run for minutes, and this marker is what the UI
@@ -372,6 +388,8 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
             destinations = [output / path.name for path in paths]
             validate_outputs(original, destinations + [settings])
             settings_value = {**split_settings, "stems": list(names), "group": list(grouped or ())}
+            if devices is not None:
+                settings_value["devices"] = modes
             if saved_trim is not None:
                 settings_value["trim"] = {"start": saved_trim[0], "end": saved_trim[1]}
             (stage / settings.name).write_text(json.dumps(settings_value, indent=2) + "\n", encoding="utf-8")

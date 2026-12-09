@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .audio.pipeline import DEFAULT_MODEL, LEAF_STEMS, DRUM_LEAF_STEMS, STEM_CHOICES, separate, train
 from .audio.exports import FORMATS
+from .audio.device_pass import MODES, device_modes, run_pass
 
 # `--stems`/`--group` also accept the guitar-split leaves, which the separation
 # model never produces; argparse choices must therefore include them or a plan
@@ -49,6 +50,10 @@ def parser() -> argparse.ArgumentParser:
     drums.add_argument("--file", type=Path, required=True)
     drums.add_argument("--output", type=Path, required=True)
     drums.add_argument("--cache", type=Path, default=Path(".sound-razor/models"))
+    for stage_name in ('separation', 'guitar', 'drums'):
+        split.add_argument(f"--{stage_name}-device", choices=MODES, default='auto')
+    guitar.add_argument("--device", choices=MODES, default='auto')
+    drums.add_argument("--device", choices=MODES, default='auto')
     export = commands.add_parser("export", help="Copy project stems into other formats")
     export.add_argument("--project", type=Path, required=True)
     export.add_argument("--formats", nargs="+", choices=tuple(FORMATS), default=["flac"])
@@ -77,14 +82,16 @@ def main(argv: list[str] | None = None) -> int:
             if args.benchmark_device and not args.local_runtime:
                 from .audio.guitar_benchmark import run_guitar_benchmark
                 paths = run_guitar_benchmark(args.file, args.output, args.cache, trim, args.benchmark_device)
-            else:
+            elif args.benchmark_device:
                 paths = split_guitar(args.file, args.output, args.cache, trim, args.replace_source,
                                      device=args.benchmark_device or "cpu",
-                                     benchmark=args.benchmark_device is not None)
+                                     benchmark=True)
+            else:
+                paths = run_pass('guitar', args.file, args.output, args.cache, args.device,
+                                 trim=trim, replace_source=args.replace_source).values()
             result = [str(path) for path in paths]
         elif args.command == "split-drums":
-            from .audio.drum_split import split_drums
-            result = [str(path) for path in split_drums(args.file, args.output, args.cache)]
+            result = [str(path) for path in run_pass('drums', args.file, args.output, args.cache, args.device).values()]
         elif args.command == "export":
             from .audio.exports import export_stems
             from .projects import describe_project
@@ -114,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
                 str(args.file) if args.file else args.youtube,
                 args.output, args.model, args.cache, youtube=bool(args.youtube), stems=args.stems,
                 group=args.group, split_guitar=args.split_guitar, trim=trim, split_drums=args.split_drums,
+                devices=device_modes(dict(separation=args.separation_device, guitar=args.guitar_device,
+                                          drums=args.drums_device)),
             )]
         print(json.dumps(result, indent=2))
         return 0

@@ -22,6 +22,10 @@ const ALL_LEAVES = [...LEAF_ORDER, ...DRUM_LEAF_ORDER];
 const MODEL_STEMS = [...STEM_ORDER];
 
 const EMPTY = Object.freeze([]);
+export const DEVICE_MODES = ['auto', 'cpu', 'cuda'];
+const DEVICE_STAGES = ['separation', 'guitar', 'drums'];
+const deviceChoices = values => Object.fromEntries(DEVICE_STAGES.map(stage =>
+  [stage, DEVICE_MODES.includes(values?.[stage]) ? values[stage] : 'auto']));
 
 /** Collapse the mutable sets into the single legal shape. The ONLY place rules live. */
 function normalize(plan) {
@@ -50,6 +54,7 @@ export function createPlan(initial = {}) {
     grouped: new Set(initial.grouped ?? EMPTY),
     split: Boolean(initial.split),
     splitDrums: Boolean(initial.splitDrums),
+    devices: deviceChoices(initial.devices),
   });
 }
 
@@ -79,20 +84,22 @@ export function fromRequest(request = {}) {
   const enabled = new Set([...(request.stems || []), ...grouped]);
   if (request.split_drums) enabled.add('drums');
   if (request.split ?? request.guitar_split) enabled.add(GUITAR);
-  return createPlan({enabled, grouped, splitDrums: Boolean(request.split_drums), split: Boolean(request.split ?? request.guitar_split)});
+  return createPlan({enabled, grouped, devices: request.devices, splitDrums: Boolean(request.split_drums), split: Boolean(request.split ?? request.guitar_split)});
 }
 
 /** Recover the requested inputs from published outputs. `other` can be a
  * mix destination even when the model's residual was deliberately excluded. */
 export function storedRequest(separation = {}) {
   const group = Array.isArray(separation.group) ? separation.group : [];
-  if (!group.length && !separation.drum_split && !separation.lead_rhythm_split) return null;
+  const hasDeviceChoice = Object.values(separation.devices || {}).some(mode => mode !== 'auto');
+  if (!group.length && !hasDeviceChoice && !separation.drum_split && !separation.lead_rhythm_split) return null;
   const stems = Array.isArray(separation.stems) ? separation.stems : [];
   return {
     stems: stems.filter(name => !group.includes(name) && !(name === 'other' && group.length)),
     group,
     split: Boolean(separation.lead_rhythm_split),
     split_drums: Boolean(separation.drum_split),
+    devices: separation.devices,
   };
 }
 
@@ -127,7 +134,7 @@ export function setDrumSplit(plan, on) {
 }
 
 export function clone(plan) {
-  return createPlan({enabled: plan.enabled, grouped: plan.grouped, split: plan.split, splitDrums: plan.splitDrums});
+  return createPlan({enabled: plan.enabled, grouped: plan.grouped, split: plan.split, splitDrums: plan.splitDrums, devices: plan.devices});
 }
 
 /** Every derived value the UI needs, computed once. */
@@ -204,5 +211,6 @@ export function toRequest(plan) {
     group: [...d.members],
     split: d.split,
     ...(d.splitDrums ? {split_drums: true} : {}),
+    ...(Object.values(plan.devices).some(mode => mode !== 'auto') ? {devices: {...plan.devices}} : {}),
   };
 }

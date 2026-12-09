@@ -1,3 +1,4 @@
+import {deviceSelect} from '../features/device.js';
 import {colors, ORIGINAL_COLOR, STEMS, ORIGINAL_FILE} from '../core/constants.js';
 import {$, el, token, time, notice, api, jobPending, projectJob, projectUrl, stemLabel} from '../core/core.js';
 import {store, nav} from '../core/store.js';
@@ -224,6 +225,7 @@ export function renderTracks() {
         const title = el('h2', '', t('drums.action'));
         title.id = 'drum-dialog-title'; dialog.setAttribute('aria-labelledby', title.id);
         const body = el('p', '', t('drums.description'));
+        const {label, select} = deviceSelect('devices.drums');
         const errorText = el('p'); errorText.setAttribute('role', 'alert');
         const cancel = el('button', 'btn btn-ghost', t('drums.cancel'));
         const submit = el('button', 'btn btn-primary', t('drums.start'));
@@ -232,12 +234,12 @@ export function renderTracks() {
         submit.onclick = async () => {
           submit.disabled = true;
           try {
-            await api(`${projectUrl(projectId)}/split-drums`, {root: store.state.root});
+            await api(`${projectUrl(projectId)}/split-drums`, {root: store.state.root, device: select.value});
             dialog.close(); await nav.refresh();
           } catch (error) { errorText.textContent = error.message; submit.disabled = false; }
         };
         const content = el('div', 'dialog-body');
-        content.append(title, body, errorText, cancel, submit); dialog.append(content);
+        content.append(title, body, label, errorText, cancel, submit); dialog.append(content);
         dialog.addEventListener('close', () => dialog.remove(), {once: true});
         document.body.append(dialog); dialog.showModal();
       };
