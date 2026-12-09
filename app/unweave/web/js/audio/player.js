@@ -111,7 +111,8 @@ export class StemPlayer {
         const remaining = this.duration - Math.max(this.offset, trackOffset);
         const trackEnd = trackOffset + track.buffer.duration - bufferBase;
         if (available <= 0 || remaining <= 0) continue;
-        const when = startTime + Math.max(0, -local);
+        // Stem offsets are in song seconds, while AudioContext schedules wall time.
+        const when = startTime + Math.max(0, -local) / this.playbackRate;
         const source = context.createBufferSource();
         const gain = context.createGain();
         source.buffer = track.buffer;
@@ -126,7 +127,8 @@ export class StemPlayer {
           };
         }
         this.nodes.push({source, gain, track});
-        source.start(when, bufferOffset, Math.min(available, remaining * this.playbackRate));
+        // start() takes a duration in source-buffer seconds regardless of rate.
+        source.start(when, bufferOffset, Math.min(available, remaining));
       }
     } catch (error) {
       if (generation !== this.generation) return;

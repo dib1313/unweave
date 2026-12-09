@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 
+from ...audio.reaper import open_in_reaper, save_reaper_project
 from ...fsutil import is_link_like
 from ...projects import cover_path, describe_project, project_path, save_metadata
 
@@ -68,6 +69,17 @@ def register(router, library):
             library.require_matching_root(data.get("root"))
             return library.start_export(id, data.get("formats"), data.get("stems"),
                                         prevent_clipping=data.get("prevent_clipping", True))
+
+    @router.post("/api/projects/{id}/reaper")
+    def reaper(req, query, id, **_):
+        with library.lock:
+            data = req.json_body()
+            root = library.require_matching_root(data.get("root"))
+            project = project_path(root, id)
+            if any(job.get("project") == id for job in [*library.active_jobs.values(), *library.queue]):
+                raise ValueError("Wait for this song's job to finish before opening it in REAPER.")
+            file = save_reaper_project(project)
+        return {"file": file.name, "opened": open_in_reaper(file)}
 
     @router.post("/api/projects/{id}/reveal")
     def reveal(req, query, id, **_):

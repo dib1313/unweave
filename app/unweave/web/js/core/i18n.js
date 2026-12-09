@@ -203,6 +203,9 @@ const STRINGS = {
 
   'song.back': {en: 'Back to library', vi: 'Quay lại thư viện'},
   'song.openFolder': {en: 'Open folder', vi: 'Mở thư mục'},
+  'song.openReaper': {en: 'Open in REAPER', vi: 'Mở trong REAPER'},
+  'song.reaperOpened': {en: 'Opened {file} in REAPER.', vi: 'Đã mở {file} trong REAPER.'},
+  'song.reaperSaved': {en: 'Saved {file}. Use Open folder to open it in REAPER manually.', vi: 'Đã lưu {file}. Mở thư mục để mở tệp trong REAPER.'},
   'song.export': {en: 'Export', vi: 'Xuất tệp'},
   'song.stemsReadyTitle': {en: 'Your stems are ready', vi: 'Các track đã sẵn sàng'},
   'song.stemsReadyBody': {en: 'Click Open folder and look inside <code>stems</code> for your FLAC files. You only need Export for other formats.', vi: 'Bấm Mở thư mục rồi vào <code>stems</code> để lấy các tệp FLAC. Bạn chỉ cần Xuất tệp khi muốn định dạng khác.'},

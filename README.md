@@ -21,6 +21,7 @@ Unweave packages Sound Razor into a native Windows application with an enhanced,
 - **Job Queue** - Queue separations, exports and imports while another one runs
 - **Real-time Mixer** - Control volume, mute, and solo each stem independently
 - **Playback Speed Control** - Slow down tracks without pitch change for learning
+- **Open in REAPER** - Save and open a project with each separated stem on its own track, aligned to the song timeline
 - **Project Management** - Organize all your separated tracks in one place
 
 ## Installation

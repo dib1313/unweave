@@ -189,7 +189,9 @@ def describe_project(path: Path) -> dict:
                         superseded = True
                 if superseded:
                     continue
-            trim = split_trim if is_guitar_split_stem(stem_name) else separation_trim
+            # A whole-guitar split during initial separation inherits that
+            # separation's offset, even without a separate guitar trim.
+            trim = (split_trim or separation_trim) if is_guitar_split_stem(stem_name) else separation_trim
             name = labels.get(stem_name, stem_name)
             stems.append({"name": name[:1].upper() + name[1:], "file": p.name, "bytes": p.stat().st_size,
                           "version": p.stat().st_mtime_ns,

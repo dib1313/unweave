@@ -8,6 +8,8 @@ import {coverImage} from '../features/covers.js';
 import {ORIGINAL_FILE, EXPORT_FORMATS} from '../core/constants.js';
 import {TrimEditor, trimRequest, sectionText, formatClock} from '../audio/trim.js';
 import {t} from '../core/i18n.js';
+
+const openingInReaper = new Set();
 // The callout teaches one fact, so it only shows until the user has acknowledged it;
 // the button highlight still marks each newly finished song.
 const STEMS_HINT_KEY = 'unweave.stemsFolderHintSeen';
@@ -182,6 +184,7 @@ export function renderSong() {
   $('delete-open').disabled = busyHere;
   $('resep-open').disabled = busyHere;
   $('export-open').disabled = !hasStems || busyHere;
+  $('reaper-open').disabled = !hasStems || busyHere || openingInReaper.has(project.id);
   const stemsReady = store.stemsReady.has(project.id) && hasStems && !busyHere;
   $('reveal').classList.toggle('stems-ready', stemsReady);
   $('stems-ready-hint').hidden = !stemsReady || stemsHintSeen();
@@ -226,6 +229,22 @@ $('reveal').onclick = () => {
 };
 $('stems-ready-dismiss').onclick = acknowledgeStemsReady;
 $('export-open').onclick = () => openExportDialog();
+$('reaper-open').onclick = async () => {
+  const project = activeProject();
+  if (!project?.stems.length || jobPending(projectJob(project.id)) || openingInReaper.has(project.id)) return;
+  openingInReaper.add(project.id);
+  $('reaper-open').disabled = true;
+  try {
+    const result = await api(`${projectUrl(project.id)}/reaper`, {root: store.state.root});
+    notice(t(result.opened ? 'song.reaperOpened' : 'song.reaperSaved', {file: result.file}),
+      result.opened ? 'success' : 'info');
+  } catch (error) {
+    notice(error.message, 'error');
+  } finally {
+    openingInReaper.delete(project.id);
+    renderSong();
+  }
+};
 $('export-clipping').onchange = () => { $('export-warning').hidden = $('export-clipping').checked; };
 $('export-done-reveal').onclick = () => {
   // Close first: a toast about a failed open would otherwise sit behind the modal.

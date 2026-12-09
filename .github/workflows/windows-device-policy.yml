@@ -66,6 +66,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "device-selection-test-$env:GITHUB_RUN_NUMBER"
-          $notes = 'Windows x64 build with a device selector per model in Advanced Plan and in the guitar and drum split dialogs. GPU with CPU fallback is the default. Check Process log for Device lines. On Windows with the Stage 1 Pascal runtime, the first CUDA pass installs missing audio dependencies there. Uses the usual Unweave install/data directories.'
+          $notes = 'Windows x64 build. Open in REAPER saves each separated stem to its own project track. Slower playback keeps stem offsets and plays through the end. GPU with CPU fallback remains the default in Advanced Plan and the model dialogs. Check Process log for Device lines. Uses the usual Unweave install/data directories.'
           gh release create $tag dist/Unweave-Device-Selection-Setup-x64.exe dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Device selection Windows test $env:GITHUB_RUN_NUMBER" --notes $notes
           if ($LASTEXITCODE) { throw 'Release publication failed; download the workflow artifact instead' }
