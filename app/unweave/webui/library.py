@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 
+from ..audio.vocal_dereverb import MODEL_SPECS, vocal_model
 from ..diagnostics import (build_diagnostics_text, host_arch, host_platform_name,
                            host_python)
 from ..projects import atomic_json, list_projects
@@ -131,6 +132,18 @@ class Library(JobQueueMixin, SettingsMixin):
             raise ValueError("The projects folder changed. Refresh the library and reopen this action.")
         return root
 
+    def set_dereverb_favorite(self, model):
+        if model is not None:
+            vocal_model(model)
+        with self.lock:
+            data = self._load_config()
+            if model is None:
+                data.pop("dereverb_favorite", None)
+            else:
+                data["dereverb_favorite"] = model
+            self._save_config(data)
+        return {"favorite": model}
+
     def state(self):
         """Snapshot queue fields under the lock; list projects outside it.
 
@@ -168,7 +181,13 @@ class Library(JobQueueMixin, SettingsMixin):
                 "prefs": self._cleanup_prefs(),
                 "notice": notice,
             }
+            favorite = self._load_config().get("dereverb_favorite")
             payload = {"root": str(root) if root else None, "default_root": str(self.default_root),
+                       "dereverb": {
+                           "models": [{"id": key, "label": spec["label"], "mono": spec["mono"]}
+                                      for key, spec in MODEL_SPECS.items()],
+                           "favorite": favorite if isinstance(favorite, str) and favorite in MODEL_SPECS else None,
+                       },
                        "jobs": jobs,
                        "active_job": next(iter(self.active)) if self.active else None,
                        "active_jobs": [jid for jid in self.active],

@@ -12,6 +12,10 @@ def register(router, library):
     def state(req, query, **_):
         return library.state()
 
+    @router.post("/api/settings/dereverb-favorite")
+    def dereverb_favorite(req, query, **_):
+        return library.set_dereverb_favorite(req.json_body().get("model"))
+
     @router.get("/api/diagnostics")
     def diagnostics(req, query, **_):
         job_id = query.get("job_id") or None

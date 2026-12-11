@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 
-from ..projects import describe_project, import_project, metadata_fields, project_path, stem_file
+from ..projects import atomic_json, describe_project, import_project, metadata_fields, project_path, stem_file
 from ..audio.device_pass import device_modes
 from ..audio.sources import youtube_url, youtube_command
 from ..audio.pipeline import probe_duration, parse_trim
@@ -318,12 +318,35 @@ class JobQueueMixin:
         directory = project / "stems"
         if is_link_like(directory) or not directory.is_dir():
             raise ValueError("Separate the vocal track first.")
-        if any(is_link_like(p) or not p.is_file() for p in directory.iterdir()):
-            raise ValueError("The stems folder must contain regular files only.")
         vocal = stem_file(directory, "vocals")
-        if not vocal:
+        if not vocal or is_link_like(directory / vocal):
             raise ValueError("Separate the vocal track first.")
         return directory / vocal
+
+    def load_dereverb(self, identifier, model):
+        from ..audio.vocal_dereverb import vocal_model
+        from ..audio.vocal_results import reusable_results, validate_result_audio
+        from ..audio.pipeline import _read_settings
+
+        vocal_model(model)
+        with self.lock:
+            project = project_path(self.require_root(), identifier)
+            if any(job.get("project") == identifier for job in [*self.active_jobs.values(), *self.queue]):
+                raise ValueError("Wait for this song's job to finish before loading saved vocal tracks.")
+            source = self._vocal_source(project)
+            path = source.parent / 'separation.json'
+            if is_link_like(path) or not path.is_file():
+                raise ValueError('No matching result for this vocal stem. Reprocess this model.')
+            settings = _read_settings(path)
+            results = reusable_results(source, settings)
+            if model not in results:
+                raise ValueError('No matching result for this vocal stem. Reprocess this model.')
+            entry = results[model]
+            validate_result_audio(source, entry)
+            settings['vocal_dereverb_results'] = results
+            settings['vocal_dereverb'] = entry
+            atomic_json(path, settings)
+            return {"model": model}
 
     def start_dereverb(self, identifier, model, device="auto"):
         from ..audio.vocal_dereverb import VOCAL_LEAVES, vocal_model
@@ -332,8 +355,7 @@ class JobQueueMixin:
         with self.lock:
             project = project_path(self.require_root(), identifier)
             source = self._vocal_source(project)
-            disk_need = sum(p.stat().st_size for p in source.parent.iterdir())
-            disk_need += probe_duration(source) * PCM_BYTES_PER_SECOND * 8
+            disk_need = probe_duration(source) * PCM_BYTES_PER_SECOND * 8
             require_free_space(project, disk_need)
             job = {"id": uuid.uuid4().hex, "kind": "dereverb", "project": identifier,
                    "status": "queued", "started": time.time(), "finished": None, "error": None,
@@ -608,7 +630,11 @@ class JobQueueMixin:
                 if job.get("dereverb") and job["kind"] == "separate":
                     from ..audio.vocal_dereverb import VOCAL_LEAVES
                     stems = [*stems, *VOCAL_LEAVES]
-                self._expect_outputs(stage, stems, group)
+                vocal_source = self._vocal_source(project) if job["kind"] == "dereverb" else None
+                if vocal_source:
+                    self._expect_outputs(stage, stems, group, vocal_source=vocal_source)
+                else:
+                    self._expect_outputs(stage, stems, group)
                 report = None
                 if job.get("guitar_benchmark"):
                     settings = stage / "separation.json"
@@ -627,16 +653,19 @@ class JobQueueMixin:
                         job.update(status="succeeded", progress=100, step_progress=100, phase="done",
                                    eta=0, guitar_report=report)
                         return
-                    destination = project / "stems"
-                    backup = Path(temporary) / "previous-stems"
-                    if destination.exists():
-                        destination.rename(backup)
-                    try:
-                        stage.rename(destination)
-                    except BaseException:
-                        if backup.exists():
-                            backup.rename(destination)
-                        raise
+                    if vocal_source:
+                        self._publish_vocal_result(vocal_source, stage, job["dereverb"])
+                    else:
+                        destination = project / "stems"
+                        backup = Path(temporary) / "previous-stems"
+                        if destination.exists():
+                            destination.rename(backup)
+                        try:
+                            stage.rename(destination)
+                        except BaseException:
+                            if backup.exists():
+                                backup.rename(destination)
+                            raise
                     job.update(status="succeeded", progress=100, step_progress=100, phase="done", eta=0)
         except Exception as error:
             with self.lock:
@@ -663,8 +692,7 @@ class JobQueueMixin:
         modes = device_modes(job.get("devices"))
         if job["kind"] == "dereverb":
             source = self._vocal_source(project)
-            shutil.copytree(source.parent, stage)
-            return [*python, '-m', 'unweave', 'dereverb', '--file', str(stage / source.name),
+            return [*python, '-m', 'unweave', 'dereverb', '--file', str(source),
                     '--output', str(stage), '--cache', str(self.cache),
                     '--model', job['dereverb'], '--device', modes['dereverb']]
         if job["kind"] == "split-drums":
@@ -724,12 +752,46 @@ class JobQueueMixin:
         for extension in ('.flac', '.wav'):
             (stage / f'guitar{extension}').unlink(missing_ok=True)
 
-    def _expect_outputs(self, stage: Path, stems: list[str], group):
+    @staticmethod
+    def _publish_vocal_result(source: Path, stage: Path, model: str):
+        from ..audio.pipeline import _read_settings
+        from ..audio.output_files import validate_outputs
+        from ..audio.vocal_results import reusable_results, result_files
+
+        staged = _read_settings(stage / "separation.json")
+        result = reusable_results(source, staged, stage).get(model)
+        if not result:
+            raise ValueError("The vocal stem changed while processing. Run vocal dereverb again.")
+        settings_path = source.parent / "separation.json"
+        names = result_files(result)
+        validate_outputs(source, [settings_path, *(source.parent / name for name in names)])
+        settings = _read_settings(settings_path)
+        results = reusable_results(source, settings)
+        settings["vocal_dereverb_results"] = {**results, model: result}
+        settings["vocal_dereverb"] = result
+        # Only the active-result pointer changes. REAPER can keep its media open.
+        for name in names:
+            (stage / name).replace(source.parent / name)
+        atomic_json(settings_path, settings)
+
+    def _expect_outputs(self, stage: Path, stems: list[str], group, *, vocal_source=None):
         """A merged stem must NOT reach the stage: only own files and other.flac do."""
         names = [*stems, *(['other'] if group else [])]
         from ..audio.vocal_dereverb import VOCAL_LEAVES
+        vocal_paths = {}
+        if set(VOCAL_LEAVES).intersection(names):
+            from ..audio.pipeline import _read_settings
+            from ..audio.vocal_results import reusable_results, result_files
+            settings = _read_settings(stage / 'separation.json')
+            vocal = stem_file(stage, 'vocals') if vocal_source is None else None
+            source = vocal_source if vocal_source is not None else (stage / vocal if vocal else None)
+            active = settings.get('vocal_dereverb', {}).get('model')
+            if source:
+                match = reusable_results(source, settings, stage).get(active)
+                if match:
+                    vocal_paths = dict(zip(VOCAL_LEAVES, result_files(match)))
         for name in dict.fromkeys(names):
-            path = stage / (f"{name}.wav" if name in VOCAL_LEAVES else f"{name}.flac")
+            path = stage / vocal_paths.get(name, f"{name}.flac")
             if not path.is_file() or path.stat().st_size <= 44:
                 raise RuntimeError(f"CLI did not produce {path.name}.")
 

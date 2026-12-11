@@ -282,7 +282,7 @@ def _collect(by_stem: dict[str, Path], names, other: Path | None, folded=()) -> 
         paths.append(other)
     # The model computes every stem it can; whatever the plan neither keeps nor
     # folds into other.flac is dropped here and never reaches the project folder.
-    kept = {path.stem for path in paths} | set(folded)
+    kept = set(names) | set(folded)
     dropped = sorted(name for name in by_stem if name not in kept)
     if dropped:
         print("Dropping unrequested stems: " + ", ".join(dropped), file=sys.stderr, flush=True)

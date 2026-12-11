@@ -495,9 +495,9 @@ function renderRuns(plan) {
       return label;
     }));
   if (described.own.includes('vocals')) {
-    const {label, select} = dereverbSelect(plan.dereverb, true);
-    select.onchange = () => { plan.dereverb = select.value; renderRuns(plan); };
-    devicePanel.prepend(label);
+    const {row, select} = dereverbSelect(plan.dereverb, true);
+    select.addEventListener('change', () => { plan.dereverb = select.value; renderRuns(plan); });
+    devicePanel.prepend(row);
   }
   const passPill = document.getElementById('plan-pass-pill');
   passPill.textContent = t('plan.passes', {count: described.passes});
@@ -506,7 +506,7 @@ function renderRuns(plan) {
     t('plan.files', {count: described.files});
   // Stem pass ~1x, guitar split ~10x, mixing <1 s: the split dominates the run, so a
   // plan that enables it costs roughly eleven times a plain separation.
-  document.getElementById('plan-run-total').textContent = (described.splitDrums || described.dereverb) ? t('plan.estimateDrums') : t('plan.estimate', {
+  document.getElementById('plan-run-total').textContent = described.dereverb ? t('plan.estimateDereverb') : described.splitDrums ? t('plan.estimateDrums') : t('plan.estimate', {
     factor: String(1 + (described.split ? 10 : 0) + (described.splitDrums ? 10 : 0)),
   });
   document.getElementById('plan-foot-hint').textContent = t('plan.footHint', {

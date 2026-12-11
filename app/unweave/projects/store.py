@@ -154,22 +154,35 @@ def describe_project(path: Path) -> dict:
     labels = {f"guitar-target-{i}": item["title"] for i, item in enumerate(split or [], 1)}
     if split:
         labels.update({"guitar-target": split[0]["title"], "guitar-remainder": "Guitar remainder"})
+    vocal_results = {}
     if stems_dir.is_dir() and not stems_dir.is_symlink():
+        from ..audio.vocal_results import result_files, reusable_results
+        vocal = stem_file(stems_dir, 'vocals')
+        if vocal:
+            vocal_results = reusable_results(stems_dir / vocal, separation)
+        saved_vocal = separation.get('vocal_dereverb')
+        model = saved_vocal.get('model') if isinstance(saved_vocal, dict) else None
+        active = vocal_results.get(model) if isinstance(model, str) else None
+        pair = result_files(active) if active else ()
+        if not active:
+            separation.pop('vocal_dereverb', None)
+        # Inventory for the UI. The stored records stay on disk.
+        separation.pop('vocal_dereverb_results', None)
         order = {name: i for i, name in enumerate(("vocals", "guitar", "bass", "drums", "piano", "other", "instrumental", "lead", "rhythm"))}
         from ..audio.drum_split import DRUM_STEMS
         order.update({name: 3 + (i + 1) / 10 for i, name in enumerate(DRUM_STEMS)})
         labels.update({'hh': 'Hi-hat', 'vocals-dry': 'Vocals dry', 'vocals-ambience': 'Vocal ambience'})
         order.update({'vocals-dry': 0.1, 'vocals-ambience': 0.2})
-        has_dereverb = separation.get('vocal_dereverb') and all(
-            (stems_dir / f'vocals-{name}.wav').is_file() for name in ('dry', 'ambience'))
+        vocal_roles = {Path(file).stem: role for file, role in zip(pair, ('vocals-dry', 'vocals-ambience'))}
         order.update({f"guitar-target-{i}": 1 + i / (len(split) + 2) for i in range(1, len(split or []) + 1)})
         order["guitar-remainder"] = 1.99
-        for p in sorted(stems_dir.iterdir(), key=lambda p: (order.get(p.stem, 99), p.name)):
+        for p in sorted(stems_dir.iterdir(), key=lambda p: (order.get(vocal_roles.get(p.stem, p.stem), 99), p.name)):
             stem_name = p.stem
             ext = p.suffix.lower()
             if ext not in (".wav", ".flac") or not p.is_file() or p.is_symlink():
                 continue
-            if stem_name in {"vocals-dry", "vocals-ambience"} and not has_dereverb:
+            vocal_role = stem_name.split('--', 1)[0]
+            if vocal_role in {"vocals-dry", "vocals-ambience"} and p.name not in pair:
                 continue
             # Skip guitar.wav/guitar.flac when superseded by lead+rhythm or by split targets.
             # A section split now mutes that section in the guitar instead, so the muted
@@ -197,18 +210,18 @@ def describe_project(path: Path) -> dict:
             # A whole-guitar split during initial separation inherits that
             # separation's offset, even without a separate guitar trim.
             trim = (split_trim or separation_trim) if is_guitar_split_stem(stem_name) else separation_trim
-            name = labels.get(stem_name, stem_name)
+            name = labels.get(vocal_roles.get(stem_name, stem_name), stem_name)
             stems.append({"name": name[:1].upper() + name[1:], "file": p.name, "bytes": p.stat().st_size,
                           "version": p.stat().st_mtime_ns,
                           "offset": float(trim["start"]) if trim else 0.0,
-                          **({"muted": True} if stem_name == "vocals" and has_dereverb else {})})
+                          **({"muted": True} if stem_name == "vocals" and active else {})})
     cover = cover_path(path, data)
     # Lets the player size the loading bar before any download starts.
     original_bytes = (path / original).stat().st_size if original else 0
     return {"id": path.name, **fields, "cover": cover.name if cover else None,
             "title": fields["title"] or (Path(original).stem if original else path.name),
             "original": original, "original_bytes": original_bytes, "stems": stems,
-            "separation": separation, "warnings": warnings}
+            "separation": separation, "vocal_results": list(vocal_results), "warnings": warnings}
 
 
 def list_projects(root: Path) -> list[dict]:

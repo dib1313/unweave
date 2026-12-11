@@ -58,7 +58,12 @@ def _windows_python(kind, env, model=None):
     cuda_check = 'import torch; assert torch.cuda.is_available(), "NVIDIA CUDA is unavailable"'
     if subprocess.run([str(python), '-I', '-c', cuda_check], env=env).returncode:
         raise RuntimeError('NVIDIA CUDA is unavailable in the Pascal runtime.')
-    if kind == 'guitar' or (kind == 'dereverb' and model != 'mdx23c'):
+    if kind == 'dereverb':
+        from .vocal_dereverb import MODEL_SPECS
+        architecture = MODEL_SPECS[model]['architecture']
+    else:
+        architecture = None
+    if kind == 'guitar' or architecture == 'mel':
         imports = 'import soundfile,numpy,beartype,einops,rotary_embedding_torch; from librosa import filters; filters.mel(sr=44100,n_fft=2048)'
         packages = ['numpy>=1.26', 'soundfile>=0.12', 'librosa==0.11.0', 'beartype>=0.18.5,<0.19',
                     'einops>=0.8', 'rotary-embedding-torch>=0.6.1,<0.7', 'audioread>=3']
@@ -87,6 +92,7 @@ def _local(kind, source, output, cache, device, model=None, trim=None, replace_s
     elif kind == 'dereverb':
         from .vocal_dereverb import split_vocals
         paths = split_vocals(source, output, cache, model, device=device)
+        return {path.stem.split('--', 1)[0]: path for path in paths}
     else:
         from .drum_split import split_drums
         paths = split_drums(source, output, cache, device=device)
@@ -142,6 +148,17 @@ def _cuda_pass(kind, source, output, cache, model, trim, replace_source):
         if (stage / settings.name).is_file():
             destinations.append(settings)
         validate_outputs(source, destinations)
+        if kind == 'dereverb':
+            paths = {key.split('--', 1)[0]: path for key, path in paths.items()}
+            from .pipeline import _read_settings
+            from .vocal_results import file_signature, reusable_results
+            stage_settings = stage / settings.name
+            data = _read_settings(stage_settings)
+            if data['vocal_dereverb']['source'] != file_signature(source):
+                raise ValueError('The vocal stem changed while processing. Run vocal dereverb again.')
+            previous = reusable_results(source, _read_settings(settings), output)
+            data['vocal_dereverb_results'] = {**previous, **data['vocal_dereverb_results']}
+            stage_settings.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
         for path in paths.values():
             path.replace(output / path.name)
         if (stage / settings.name).is_file():

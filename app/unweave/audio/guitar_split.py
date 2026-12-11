@@ -48,14 +48,14 @@ def mute_section(guitar, start_frame: int, gain):
     return guitar
 
 
-def infer_roformer(torch, model, mix, device, *, label="Lead/Rhythm Guitar", progress="Guitar split"):
+def infer_roformer(torch, model, mix, device, *, label="Lead/Rhythm Guitar", progress="Guitar split", chunk=132300):
     if device.type == 'cuda':
         torch.cuda.reset_peak_memory_stats(device)
         # Keep the song, blending and accumulators on the host. Only one
         # three-second FP32 chunk and the model live on the device at a time.
         model.to(device)
     # Same batch-one overlap/add procedure as the tested MSST generic demix.
-    chunk, step, fade = 132300, 66150, 13230
+    step, fade = chunk // 2, chunk // 10
     length = len(mix)
     audio = torch.from_numpy(mix.T.copy())
     padded = length > 2 * step

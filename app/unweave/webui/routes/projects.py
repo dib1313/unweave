@@ -69,6 +69,13 @@ def register(router, library):
             library.require_matching_root(data.get("root"))
             return library.start_dereverb(id, data.get("model"), data.get("device", "auto"))
 
+    @router.post("/api/projects/{id}/dereverb/load")
+    def load_dereverb(req, query, id, **_):
+        with library.lock:
+            data = req.json_body()
+            library.require_matching_root(data.get("root"))
+            return library.load_dereverb(id, data.get("model"))
+
     @router.post("/api/projects/{id}/export")
     def export(req, query, id, **_):
         with library.lock:

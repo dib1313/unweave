@@ -220,9 +220,7 @@ export function renderTracks() {
       split.type = 'button';
       split.dataset.dereverb = '';
       split.disabled = jobPending(projectJob(store.selected));
-      const projectId = store.selected;
-      const model = activeProject()?.separation?.vocal_dereverb?.model;
-      split.onclick = () => { player.pause(); openDereverb(projectId, model); };
+      split.onclick = () => { player.pause(); openDereverb(activeProject()); };
       label.append(split);
     }
     if (!isOriginal && stemName === 'drums') {
