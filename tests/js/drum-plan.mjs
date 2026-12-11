@@ -31,7 +31,6 @@ p=createPlan({enabled:['drums'],splitDrums:true});
 for(const name of ['kick','snare','toms','hh','ride','crash'])setGrouped(p,name,true);
 assert.deepEqual(toRequest(p),{stems:[],group:['kick','snare','toms','hh','ride','crash'],split:false,split_drums:true});
 assert.deepEqual(toRequest(fromRequest(toRequest(p))),toRequest(p));
-console.log('Drum plan model tests passed');
 
 const saved = storedRequest({stems:['other'], group:['kick','snare','toms','hh','ride','crash'], drum_split:{model:'DrumSep'}});
 assert.deepEqual(toRequest(fromRequest(saved)),toRequest(p));
@@ -39,7 +38,7 @@ assert(!toRequest(fromRequest(saved)).group.includes('other'));
 const emptyGroupSaved = storedRequest({stems:['kick','snare','toms','hh','ride','crash'],group:[],drum_split:{}});
 assert.equal(toRequest(fromRequest(emptyGroupSaved)).split_drums,true);
 const devicePlan = createPlan({split: true, splitDrums: true});
-assert.deepEqual(devicePlan.devices, {separation: 'auto', guitar: 'auto', drums: 'auto'});
+assert.deepEqual(devicePlan.devices, {separation: 'auto', guitar: 'auto', drums: 'auto', dereverb: 'auto'});
 devicePlan.devices.guitar = 'cuda';
 devicePlan.devices.drums = 'cpu';
 assert.deepEqual(fromRequest(toRequest(devicePlan)).devices, devicePlan.devices);
@@ -47,3 +46,14 @@ assert.deepEqual(fromRequest(storedRequest({stems: toRequest(devicePlan).stems,
   drum_split: {}, lead_rhythm_split: {}, devices: devicePlan.devices})).devices, devicePlan.devices);
 
 assert.equal(storedRequest({stems: ['vocals', 'instrumental'], devices: {separation: 'cuda'}}), null);
+
+const vocalPlan = createPlan({enabled: ['vocals'], dereverb: 'sucial', devices: {dereverb: 'cuda'}});
+assert.equal(describePlan(vocalPlan).passes, 2);
+assert.deepEqual(toRequest(vocalPlan).stems, ['vocals']);
+assert.equal(toRequest(vocalPlan).dereverb, 'sucial');
+assert.equal(fromRequest(toRequest(vocalPlan)).devices.dereverb, 'cuda');
+assert.equal(storedRequest({stems: ['vocals', 'vocals-dry', 'vocals-ambience'],
+  vocal_dereverb: {model: 'sucial'}}).dereverb, 'sucial');
+assert.equal(createPlan({enabled: ['vocals'], grouped: ['vocals'], dereverb: 'sucial'}).dereverb, '');
+
+console.log("Drum and vocal plan model tests passed");

@@ -48,7 +48,7 @@ def mute_section(guitar, start_frame: int, gain):
     return guitar
 
 
-def _infer(torch, model, mix, device):
+def infer_roformer(torch, model, mix, device, *, label="Lead/Rhythm Guitar", progress="Guitar split"):
     if device.type == 'cuda':
         torch.cuda.reset_peak_memory_stats(device)
         # Keep the song, blending and accumulators on the host. Only one
@@ -67,9 +67,12 @@ def _infer(torch, model, mix, device):
     window[:fade] = torch.linspace(0, 1, fade)
     window[-fade:] = torch.linspace(1, 0, fade)
     from .device_pass import log_device
-    log_device('Lead/Rhythm Guitar', device)
-    label = torch.cuda.get_device_name(device) if device.type == 'cuda' else 'CPU'
-    print(f'Splitting guitar into lead and rhythm · 50% overlap · {label}', file=sys.stderr, flush=True)
+    log_device(label, device)
+    device_name = torch.cuda.get_device_name(device) if device.type == 'cuda' else 'CPU'
+    if progress == 'Guitar split':
+        print(f'Splitting guitar into lead and rhythm · 50% overlap · {device_name}', file=sys.stderr, flush=True)
+    else:
+        print(f'Separating vocal ambience · 50% overlap · {device_name}', file=sys.stderr, flush=True)
     started = perf_counter()
     with torch.inference_mode():
         for start in range(0, audio.shape[-1], step):
@@ -84,19 +87,23 @@ def _infer(torch, model, mix, device):
                 blend[-fade:] = 1
             result[:, start:start+size] += prediction * blend[:size]
             counter[start:start+size] += blend[:size]
-            print(f'Guitar split {min(100, round((start+step)/audio.shape[-1]*100))}%', file=sys.stderr, flush=True)
+            print(f'{progress} {min(100, round((start+step)/audio.shape[-1]*100))}%', file=sys.stderr, flush=True)
         result /= counter
     if padded:
         result = result[:, step:-step]
     lead = result.numpy().T
     if lead.shape != mix.shape or not torch.isfinite(result).all().item():
-        raise RuntimeError('Guitar model produced invalid audio.')
+        raise RuntimeError('RoFormer produced invalid audio.')
     return lead, {
-        'device': device.type, 'device_name': label,
+        'device': device.type, 'device_name': device_name,
         'inference_seconds': round(perf_counter() - started, 3),
         'peak_vram_mib': (round(torch.cuda.max_memory_allocated(device) / 2**20, 1)
                           if device.type == 'cuda' else None),
     }
+
+
+def _infer(torch, model, mix, device):
+    return infer_roformer(torch, model, mix, device)
 
 
 def _infer_with_fallback(torch, model, mix, requested, fallback_reason=None):

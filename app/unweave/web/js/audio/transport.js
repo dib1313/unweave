@@ -22,7 +22,7 @@ $('reset-speed').onclick = () => {
   $('playback-speed').value = 100; showSpeed();
   player.setPlaybackRate(1).catch(e => notice(e.message, 'error'));
 };
-$('reset-mix').onclick = () => { for (const t of player.tracks) { t.muted = false; t.solo = false; t.volume = 1; } player.updateMix(); renderTracks(); };
+$('reset-mix').onclick = () => { for (const t of player.tracks) { t.muted = t.defaultMuted; t.solo = false; t.volume = 1; } player.updateMix(); renderTracks(); };
 document.addEventListener('keydown', event => {
   if (store.view !== 'song' || event.code !== 'Space' || $('transport').hidden || $('play').disabled
       || event.isComposing || event.ctrlKey || event.altKey || event.metaKey

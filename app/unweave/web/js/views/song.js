@@ -157,7 +157,7 @@ export function renderSong() {
   const job = projectJob(store.selected);
   const busyHere = jobPending(job);
   const showJob = !!job && (busyHere || ['failed', 'cancelled'].includes(job.status)
-    || (job.status === 'succeeded' && ['separate', 'split-guitar', 'split-drums'].includes(job.kind)));
+    || (job.status === 'succeeded' && ['separate', 'split-guitar', 'split-drums', 'dereverb'].includes(job.kind)));
   $('job-panel').hidden = !showJob;
   if (showJob) renderProgress($('job-panel'), job);
   const hasStems = project.stems.length > 0;
@@ -188,7 +188,7 @@ export function renderSong() {
   const stemsReady = store.stemsReady.has(project.id) && hasStems && !busyHere;
   $('reveal').classList.toggle('stems-ready', stemsReady);
   $('stems-ready-hint').hidden = !stemsReady || stemsHintSeen();
-  document.querySelectorAll('[data-split-guitar], [data-split-drums]').forEach(button => { button.disabled = busyHere; });
+  document.querySelectorAll('[data-split-guitar], [data-split-drums], [data-dereverb]').forEach(button => { button.disabled = busyHere; });
   const exported = store.exportPending && findJob(store.exportPending.jobId);
   if (exported && exported.project === store.selected) {
     if (exported.status === 'succeeded' && store.exportOffered !== exported.id) {

@@ -317,13 +317,19 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
              cache: Path = Path(".sound-razor/models"), youtube: bool = False,
              stems: list[str] | None = None, group: list[str] | None = None,
              split_guitar: bool = False, trim=None, split_drums: bool = False,
-             devices=None) -> list[Path]:
+             devices=None, dereverb=None) -> list[Path]:
     """Separate `source`. `stems` get their own files; `group` is folded into
     other.flac and never written as a file of its own."""
     own = None if stems is None else tuple(dict.fromkeys(stems))
     grouped = None if group is None else tuple(dict.fromkeys(group))
     model, own, grouped = resolve_plan(model, own, grouped, split_guitar, split_drums)
     names = publish_names(model, own, grouped)
+    if dereverb is not None:
+        from .vocal_dereverb import VOCAL_LEAVES, vocal_model
+        vocal_model(dereverb)
+        if "vocals" not in names or "vocals" in (grouped or ()):
+            raise ValueError("Vocal dereverb needs vocals on their own track.")
+        names += VOCAL_LEAVES
     if not youtube and not Path(source).expanduser().is_file():
         raise ValueError(f"Audio file does not exist: {source}")
     output = output_directory(source, output, youtube)
@@ -377,6 +383,10 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
                 else:
                     results = run_pass('drums', by_stem['drums'], stage, cache, modes['drums'])
                 by_stem.update(results)
+                split_settings = _read_settings(stage / settings.name)
+            if dereverb:
+                by_stem.update(run_pass('dereverb', by_stem['vocals'], stage, cache,
+                                        modes['dereverb'], model=dereverb))
                 split_settings = _read_settings(stage / settings.name)
             # Printed only once every inference pass is done: the guitar split is a
             # second pass that can run for minutes, and this marker is what the UI

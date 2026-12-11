@@ -227,9 +227,12 @@ class JobQueueMixin:
             return modes["guitar"] != "cpu"
         if job["kind"] == "split-drums":
             return modes["drums"] != "cpu"
+        if job["kind"] == "dereverb":
+            return modes["dereverb"] != "cpu"
         return (modes["separation"] != "cpu"
                 or job.get("split_leaves") and modes["guitar"] != "cpu"
-                or job.get("split_drums") and modes["drums"] != "cpu")
+                or job.get("split_drums") and modes["drums"] != "cpu"
+                or job.get("dereverb") and modes["dereverb"] != "cpu")
 
     def _finish(self, job: dict):
         """Mark a job finished once. Caller holds the lock. Idempotent."""
@@ -264,7 +267,7 @@ class JobQueueMixin:
             if kind == "separate":
                 self._separate(job, job["_project"], job["_original"], job["_stems"],
                                job.get("_group"), job.get("_split_leaves", False), job["_trim"])
-            elif kind in {"split-guitar", "split-drums"}:
+            elif kind in {"split-guitar", "split-drums", "dereverb"}:
                 self._separate(job, job["_project"], job["_original"], job["_stems"],
                                None, False, job["_trim"])
             elif kind == "youtube":
@@ -310,9 +313,40 @@ class JobQueueMixin:
                    "_stems": list(DRUM_STEMS), "_trim": None, "_disk_need": disk_need}
             return self._enqueue(job)
 
+    @staticmethod
+    def _vocal_source(project):
+        directory = project / "stems"
+        if is_link_like(directory) or not directory.is_dir():
+            raise ValueError("Separate the vocal track first.")
+        if any(is_link_like(p) or not p.is_file() for p in directory.iterdir()):
+            raise ValueError("The stems folder must contain regular files only.")
+        vocal = stem_file(directory, "vocals")
+        if not vocal:
+            raise ValueError("Separate the vocal track first.")
+        return directory / vocal
+
+    def start_dereverb(self, identifier, model, device="auto"):
+        from ..audio.vocal_dereverb import VOCAL_LEAVES, vocal_model
+        vocal_model(model)
+        modes = device_modes({"dereverb": device})
+        with self.lock:
+            project = project_path(self.require_root(), identifier)
+            source = self._vocal_source(project)
+            disk_need = sum(p.stat().st_size for p in source.parent.iterdir())
+            disk_need += probe_duration(source) * PCM_BYTES_PER_SECOND * 8
+            require_free_space(project, disk_need)
+            job = {"id": uuid.uuid4().hex, "kind": "dereverb", "project": identifier,
+                   "status": "queued", "started": time.time(), "finished": None, "error": None,
+                   "dereverb": model, "devices": modes, "stems": list(VOCAL_LEAVES), "group": [],
+                   "phase": "prepare", "progress": 0, "step_progress": 0,
+                   "eta": None, "step_eta": None, "pass_count": 1, "pass_index": 1,
+                   "_project": project, "_original": None, "_stems": list(VOCAL_LEAVES),
+                   "_trim": None, "_disk_need": disk_need}
+            return self._enqueue(job)
+
     def start(self, identifier: str, preset: str, stems=None, *, group=None,
               split_leaves=False, guitar_split=False, trim=None, split_drums=False,
-              guitar_benchmark=None, devices=None):
+              guitar_benchmark=None, devices=None, dereverb=None):
         modes = device_modes(devices)
         with self.lock:
             chosen_group = validate_group(group)
@@ -328,13 +362,18 @@ class JobQueueMixin:
             if split_leaves and guitar_split:
                 raise ValueError("A split-only job cannot also split the guitar.")
             from ..audio.pipeline import model_request
+            if dereverb is not None:
+                from ..audio.vocal_dereverb import vocal_model
+                vocal_model(dereverb)
+                if guitar_split or "vocals" not in (chosen or ()) or "vocals" in (chosen_group or ()):
+                    raise ValueError("Vocal dereverb needs vocals on their own track.")
             if not guitar_split:
                 model_request(chosen, chosen_group, split_leaves, split_drums)
             elif split_drums:
                 raise ValueError("A guitar-only job cannot split drums.")
             return self._enqueue_separation(identifier, preset, chosen, chosen_group,
                                             split_leaves, guitar_split, info, project, trim, split_drums,
-                                            guitar_benchmark, modes)
+                                            guitar_benchmark, modes, dereverb)
 
     def _start_trim(self, project, info, guitar_split, trim):
         if trim is None:
@@ -357,13 +396,15 @@ class JobQueueMixin:
         return project / 'stems' / guitar
 
     def _enqueue_separation(self, identifier, preset, chosen, chosen_group, split_leaves,
-                            guitar_split, info, project, trim, split_drums=False, guitar_benchmark=None, devices=None):
+                            guitar_split, info, project, trim, split_drums=False, guitar_benchmark=None, devices=None, dereverb=None):
         if guitar_split:
             self._validate_split_job(project, info, benchmark=bool(guitar_benchmark))
         saved_trim = self._start_trim(project, info, guitar_split, trim)
         disk_need = self._separation_disk_need(project, info, guitar_split, split_leaves, saved_trim)
         if split_drums:
             disk_need += self._seconds(project, info, False, saved_trim) * PCM_BYTES_PER_SECOND * 24
+        if dereverb:
+            disk_need += self._seconds(project, info, False, saved_trim) * PCM_BYTES_PER_SECOND * 8
         require_free_space(project, disk_need)
         if not guitar_split:
             # The CLI normalizes the input to a 16-bit WAV in the system temp folder.
@@ -373,11 +414,11 @@ class JobQueueMixin:
                "project": identifier, "status": "queued",
                "started": time.time(), "finished": None, "error": None,
                "preset": preset, "stems": chosen, "group": chosen_group or [],
-               "guitar_split": guitar_split, "devices": device_modes(devices), "split_leaves": bool(split_leaves), "split_drums": bool(split_drums),
+               "guitar_split": guitar_split, "dereverb": dereverb, "devices": device_modes(devices), "split_leaves": bool(split_leaves), "split_drums": bool(split_drums),
                "trim": {"start": saved_trim[0], "end": saved_trim[1]} if saved_trim else None,
                "phase": "prepare", "progress": 0, "step_progress": 0, "eta": None,
                "step_eta": None, "step_eta_at": None, "eta_estimated": False,
-               "pass_count": 1 + int(bool(split_leaves)) + int(bool(split_drums)), "pass_index": 1,
+               "pass_count": 1 + int(bool(split_leaves)) + int(bool(split_drums)) + int(bool(dereverb)), "pass_index": 1,
                "_project": project, "_original": info["original"],
                "_stems": chosen, "_group": chosen_group,
                "_split_leaves": bool(split_leaves), "_trim": saved_trim, "_disk_need": disk_need,
@@ -564,6 +605,9 @@ class JobQueueMixin:
                     message = cli_failure_message("Separation CLI", code)
                     job_logs.append(message)
                     raise RuntimeError(message)
+                if job.get("dereverb") and job["kind"] == "separate":
+                    from ..audio.vocal_dereverb import VOCAL_LEAVES
+                    stems = [*stems, *VOCAL_LEAVES]
                 self._expect_outputs(stage, stems, group)
                 report = None
                 if job.get("guitar_benchmark"):
@@ -617,6 +661,12 @@ class JobQueueMixin:
         # no traceback; faulthandler prints the Python stack into the job log first.
         python = [sys.executable, "-X", "faulthandler"]
         modes = device_modes(job.get("devices"))
+        if job["kind"] == "dereverb":
+            source = self._vocal_source(project)
+            shutil.copytree(source.parent, stage)
+            return [*python, '-m', 'unweave', 'dereverb', '--file', str(stage / source.name),
+                    '--output', str(stage), '--cache', str(self.cache),
+                    '--model', job['dereverb'], '--device', modes['dereverb']]
         if job["kind"] == "split-drums":
             # Revalidate after waiting in the queue, before copying user files.
             from ..audio.drum_split import DRUM_STEMS
@@ -657,6 +707,8 @@ class JobQueueMixin:
             command += ["--split-guitar"]
         if job.get("split_drums"):
             command += ["--split-drums"]
+        if job.get("dereverb"):
+            command.extend(["--dereverb", job["dereverb"]])
         for name, mode in modes.items():
             command.extend([f"--{name}-device", mode])
         return command + range_args
@@ -675,10 +727,11 @@ class JobQueueMixin:
     def _expect_outputs(self, stage: Path, stems: list[str], group):
         """A merged stem must NOT reach the stage: only own files and other.flac do."""
         names = [*stems, *(['other'] if group else [])]
+        from ..audio.vocal_dereverb import VOCAL_LEAVES
         for name in dict.fromkeys(names):
-            path = stage / f"{name}.flac"
+            path = stage / (f"{name}.wav" if name in VOCAL_LEAVES else f"{name}.flac")
             if not path.is_file() or path.stat().st_size <= 44:
-                raise RuntimeError(f"CLI did not produce {name}.flac.")
+                raise RuntimeError(f"CLI did not produce {path.name}.")
 
     def start_export(self, identifier: str, formats, stems, *, prevent_clipping=True):
         with self.lock:

@@ -44,7 +44,7 @@ def register(router, library):
                                  group=data.get("group"),
                                  split_leaves=bool(data.get("split")),
                                  split_drums=bool(data.get("split_drums")),
-                                 trim=data.get("trim"), devices=data.get("devices"))
+                                 trim=data.get("trim"), devices=data.get("devices"), dereverb=data.get("dereverb"))
 
     @router.post("/api/projects/{id}/split-guitar")
     def split_guitar(req, query, id, **_):
@@ -61,6 +61,13 @@ def register(router, library):
             data = req.json_body()
             library.require_matching_root(data.get("root"))
             return library.start_drum_split(id, data.get("device", "auto"))
+
+    @router.post("/api/projects/{id}/dereverb")
+    def dereverb(req, query, id, **_):
+        with library.lock:
+            data = req.json_body()
+            library.require_matching_root(data.get("root"))
+            return library.start_dereverb(id, data.get("model"), data.get("device", "auto"))
 
     @router.post("/api/projects/{id}/export")
     def export(req, query, id, **_):

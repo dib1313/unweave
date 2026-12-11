@@ -158,13 +158,18 @@ def describe_project(path: Path) -> dict:
         order = {name: i for i, name in enumerate(("vocals", "guitar", "bass", "drums", "piano", "other", "instrumental", "lead", "rhythm"))}
         from ..audio.drum_split import DRUM_STEMS
         order.update({name: 3 + (i + 1) / 10 for i, name in enumerate(DRUM_STEMS)})
-        labels['hh'] = 'Hi-hat'
+        labels.update({'hh': 'Hi-hat', 'vocals-dry': 'Vocals dry', 'vocals-ambience': 'Vocal ambience'})
+        order.update({'vocals-dry': 0.1, 'vocals-ambience': 0.2})
+        has_dereverb = separation.get('vocal_dereverb') and all(
+            (stems_dir / f'vocals-{name}.wav').is_file() for name in ('dry', 'ambience'))
         order.update({f"guitar-target-{i}": 1 + i / (len(split) + 2) for i in range(1, len(split or []) + 1)})
         order["guitar-remainder"] = 1.99
         for p in sorted(stems_dir.iterdir(), key=lambda p: (order.get(p.stem, 99), p.name)):
             stem_name = p.stem
             ext = p.suffix.lower()
             if ext not in (".wav", ".flac") or not p.is_file() or p.is_symlink():
+                continue
+            if stem_name in {"vocals-dry", "vocals-ambience"} and not has_dereverb:
                 continue
             # Skip guitar.wav/guitar.flac when superseded by lead+rhythm or by split targets.
             # A section split now mutes that section in the guitar instead, so the muted
@@ -195,7 +200,8 @@ def describe_project(path: Path) -> dict:
             name = labels.get(stem_name, stem_name)
             stems.append({"name": name[:1].upper() + name[1:], "file": p.name, "bytes": p.stat().st_size,
                           "version": p.stat().st_mtime_ns,
-                          "offset": float(trim["start"]) if trim else 0.0})
+                          "offset": float(trim["start"]) if trim else 0.0,
+                          **({"muted": True} if stem_name == "vocals" and has_dereverb else {})})
     cover = cover_path(path, data)
     # Lets the player size the loading bar before any download starts.
     original_bytes = (path / original).stat().st_size if original else 0

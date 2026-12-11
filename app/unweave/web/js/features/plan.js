@@ -3,6 +3,7 @@
    so this file holds no policy and no colour literals. */
 import {PLAN_META, STEMS, LEAVES, DRUM_LEAVES} from '../core/constants.js';
 import {t} from '../core/i18n.js';
+import {dereverbSelect} from './dereverb.js';
 import {deviceSelect} from './device.js';
 import {clone, createPlan, describePlan, isGrouped, setEnabled,
   setGrouped, setSplit, setDrumSplit, steps, toRequest, warnings} from './plan-model.js';
@@ -457,6 +458,7 @@ const STEP_HTML = {
   }),
   split: step => t(step.skipped ? 'plan.stepSplitSkipped' : 'plan.stepSplit'),
   drums: () => t('plan.stepDrums'),
+  dereverb: () => t('dereverb.running'),
   mix: (step, described) => {
     if (step.skipped) return t('plan.stepMixNone');
     const members = described.members;
@@ -469,6 +471,7 @@ const STEP_COST = {
   separate: (step, described) => t(step.model === 'vocal' ? 'plan.costFast' : 'plan.costFull'),
   split: step => t(step.skipped ? 'plan.costSkipped' : 'plan.costSplit'),
   drums: () => t('plan.costDrums'),
+  dereverb: () => t('plan.costDrums'),
   mix: (step, described) => t(step.skipped ? 'plan.costSkipped'
     : described.members.length > 1 ? 'plan.costMix' : 'plan.costInstant'),
 };
@@ -485,12 +488,17 @@ function renderRuns(plan) {
   }));
 
   const devicePanel = document.getElementById('plan-devices');
-  devicePanel.replaceChildren(...[['separation', true], ['guitar', described.split], ['drums', described.splitDrums]]
+  devicePanel.replaceChildren(...[['separation', true], ['guitar', described.split], ['drums', described.splitDrums], ['dereverb', described.dereverb]]
     .filter(([, enabled]) => enabled).map(([stage]) => {
       const {label, select} = deviceSelect(`devices.${stage}`, plan.devices[stage]);
       select.onchange = () => { plan.devices[stage] = select.value; };
       return label;
     }));
+  if (described.own.includes('vocals')) {
+    const {label, select} = dereverbSelect(plan.dereverb, true);
+    select.onchange = () => { plan.dereverb = select.value; renderRuns(plan); };
+    devicePanel.prepend(label);
+  }
   const passPill = document.getElementById('plan-pass-pill');
   passPill.textContent = t('plan.passes', {count: described.passes});
   passPill.className = `pill${described.passes > 1 ? ' warn' : ''}`;
@@ -498,7 +506,7 @@ function renderRuns(plan) {
     t('plan.files', {count: described.files});
   // Stem pass ~1x, guitar split ~10x, mixing <1 s: the split dominates the run, so a
   // plan that enables it costs roughly eleven times a plain separation.
-  document.getElementById('plan-run-total').textContent = described.splitDrums ? t('plan.estimateDrums') : t('plan.estimate', {
+  document.getElementById('plan-run-total').textContent = (described.splitDrums || described.dereverb) ? t('plan.estimateDrums') : t('plan.estimate', {
     factor: String(1 + (described.split ? 10 : 0) + (described.splitDrums ? 10 : 0)),
   });
   document.getElementById('plan-foot-hint').textContent = t('plan.footHint', {
@@ -563,6 +571,7 @@ export function openPlanDialog({initial, title} = {}) {
       draft.grouped = fresh.grouped;
       draft.split = fresh.split;
       draft.splitDrums = fresh.splitDrums;
+      draft.dereverb = fresh.dereverb;
       draft.devices = fresh.devices;
       commit();
     };

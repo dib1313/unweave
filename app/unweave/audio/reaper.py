@@ -43,7 +43,8 @@ def save_reaper_project(project: Path) -> Path:
         offset = stem['offset']
         source_type = 'FLAC' if source.suffix.lower() == '.flac' else 'WAVE'
         lines.extend([
-            '  <TRACK', f'    NAME {name}', '    <ITEM',
+            '  <TRACK', f'    NAME {name}',
+            *(['    MUTESOLO 1 0 0'] if stem.get('muted') else []), '    <ITEM',
             f'      POSITION {offset:.9f}', f'      LENGTH {length:.9f}',
             '      LOOP 0', '      SOFFS 0', '      PLAYRATE 1 1 0 -1 0 0.0025',
             f'      NAME {name}', f'      <SOURCE {source_type}', f'        FILE {relative}',

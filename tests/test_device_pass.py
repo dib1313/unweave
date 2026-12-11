@@ -12,7 +12,7 @@ from unweave.cli import parser
 class DevicePassTests(unittest.TestCase):
     def test_default_and_explicit_cli_policies(self):
         defaults = device_modes()
-        self.assertEqual(defaults, {'separation': 'auto', 'guitar': 'auto', 'drums': 'auto'})
+        self.assertEqual(defaults, {'separation': 'auto', 'guitar': 'auto', 'drums': 'auto', 'dereverb': 'auto'})
         args = parser().parse_args(['separate', '--file', 'song.wav', '--guitar-device', 'cuda'])
         self.assertEqual((args.separation_device, args.guitar_device, args.drums_device),
                          ('auto', 'cuda', 'auto'))

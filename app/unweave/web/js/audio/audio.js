@@ -1,6 +1,7 @@
+import {openDereverb} from '../features/dereverb.js';
 import {deviceSelect} from '../features/device.js';
 import {colors, ORIGINAL_COLOR, STEMS, ORIGINAL_FILE} from '../core/constants.js';
-import {$, el, token, time, notice, api, jobPending, projectJob, projectUrl, stemLabel} from '../core/core.js';
+import {$, el, token, time, notice, api, jobPending, projectJob, projectUrl, activeProject, stemLabel} from '../core/core.js';
 import {store, nav} from '../core/store.js';
 import {StemPlayer} from './player.js';
 import {openSplitDialog} from './split.js';
@@ -213,6 +214,16 @@ export function renderTracks() {
       const projectId = store.selected;
       split.onclick = () => { player.pause(); openSplitDialog(projectId, track); };
       label.querySelector('.track-name').append(split);
+    }
+    if (!isOriginal && stemName === 'vocals') {
+      const split = el('button', 'btn btn-ghost btn-sm', t('dereverb.action'));
+      split.type = 'button';
+      split.dataset.dereverb = '';
+      split.disabled = jobPending(projectJob(store.selected));
+      const projectId = store.selected;
+      const model = activeProject()?.separation?.vocal_dereverb?.model;
+      split.onclick = () => { player.pause(); openDereverb(projectId, model); };
+      label.append(split);
     }
     if (!isOriginal && stemName === 'drums') {
       const split = el('button', 'btn btn-ghost btn-sm', t('drums.action'));

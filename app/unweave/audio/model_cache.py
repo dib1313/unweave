@@ -37,7 +37,18 @@ ARTIFACTS.update({
     DRUM_CONFIG: (_DRUM_BASE + DRUM_CONFIG,
         "17d1649a227f841165bdb4c11a42082898192a1ea3ceab7e7e0b9293d6589dd6"),
 })
+DEREVERB_MDX = "mdx23c_dereverb_aufr33_jarredou.ckpt"
+DEREVERB_MDX_CONFIG = "mdx23c_dereverb_aufr33_jarredou_config.yaml"
+ARTIFACTS.update({
+    DEREVERB_MDX: (
+        "https://huggingface.co/noblebarkrr/mvsepless_resources/resolve/426e5313ae90bec5840bbe9930217dee1235e36b/mdx23c/mdx23c_dereverb_aufr33_jarredou.ckpt",
+        "eae2471b707758d74db38ac1b1d5800e12f57c4e9d1ebbb2faf004b8e086e914"),
+    DEREVERB_MDX_CONFIG: (
+        "https://huggingface.co/noblebarkrr/mvsepless_resources/resolve/426e5313ae90bec5840bbe9930217dee1235e36b/mdx23c/mdx23c_dereverb_aufr33_jarredou_config.yaml",
+        "0b8c8323d0d3d42f853e0ee8ac3c181e1e18203b5da53766e07c94b6e7f9145c"),
+})
 BUILTIN_MODELS = {
+    DEREVERB_MDX: ("MDXC", (DEREVERB_MDX, DEREVERB_MDX_CONFIG)),
     DRUM_MODEL: ("MDXC", (DRUM_MODEL, DRUM_CONFIG)),
     "htdemucs_6s.yaml": ("Demucs", ("htdemucs_6s.yaml", "5c90dfd2-34c22ccb.th")),
     "htdemucs.yaml": ("Demucs", ("htdemucs.yaml", "955717e8-8726e21a.th")),
@@ -185,6 +196,7 @@ def create_separator(*, device="cpu", **settings):
                 cached_download(url, Path(self.model_file_dir) / name, digest)
             self.model_friendly_name = model_filename
             self.model_is_uvr_vip = False
-            return model_filename, model_type, model_filename, str(Path(self.model_file_dir) / model_filename), (str(Path(self.model_file_dir) / DRUM_CONFIG) if model_filename == DRUM_MODEL else None)
+            config = str(Path(self.model_file_dir) / files[1]) if model_type == "MDXC" else None
+            return model_filename, model_type, model_filename, str(Path(self.model_file_dir) / model_filename), config
 
     return CachedSeparator(**settings)

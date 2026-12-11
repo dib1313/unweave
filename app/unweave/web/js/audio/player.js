@@ -61,7 +61,7 @@ export class StemPlayer {
   setTracks(tracks, duration = null) {
     this.clear();
     this.tracks = tracks.map(t => ({...t, offset: Number(t.offset) || 0,
-      bufferOffset: Number(t.bufferOffset) || 0, muted: false, solo: false, volume: 1}));
+      bufferOffset: Number(t.bufferOffset) || 0, muted: Boolean(t.muted), defaultMuted: Boolean(t.muted), solo: false, volume: 1}));
     const natural = Math.max(0, ...this.tracks.map(t =>
       t.offset + Math.max(0, t.buffer.duration - t.bufferOffset)));
     this.duration = Number.isFinite(duration) && duration > 0 ? duration : natural;

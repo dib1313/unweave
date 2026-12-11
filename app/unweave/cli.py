@@ -7,7 +7,8 @@ from pathlib import Path
 
 from .audio.pipeline import DEFAULT_MODEL, LEAF_STEMS, DRUM_LEAF_STEMS, STEM_CHOICES, separate, train
 from .audio.exports import FORMATS
-from .audio.device_pass import MODES, device_modes, run_pass
+from .audio.vocal_dereverb import MODELS as DEREVERB_MODELS
+from .audio.device_pass import MODES, PASSES, device_modes, run_pass
 
 # `--stems`/`--group` also accept the guitar-split leaves, which the separation
 # model never produces; argparse choices must therefore include them or a plan
@@ -50,7 +51,14 @@ def parser() -> argparse.ArgumentParser:
     drums.add_argument("--file", type=Path, required=True)
     drums.add_argument("--output", type=Path, required=True)
     drums.add_argument("--cache", type=Path, default=Path(".sound-razor/models"))
-    for stage_name in ('separation', 'guitar', 'drums'):
+    split.add_argument("--dereverb", choices=DEREVERB_MODELS, help="Separate dry voice and vocal ambience.")
+    dereverb = commands.add_parser("dereverb", help="Separate ambience from an existing vocal stem")
+    for field in ("file", "output", "cache"):
+        dereverb.add_argument(f"--{field}", type=Path, required=field != "cache",
+                              default=Path(".sound-razor/models") if field == "cache" else None)
+    dereverb.add_argument("--model", choices=DEREVERB_MODELS, required=True)
+    dereverb.add_argument("--device", choices=MODES, default="auto")
+    for stage_name in PASSES:
         split.add_argument(f"--{stage_name}-device", choices=MODES, default='auto')
     guitar.add_argument("--device", choices=MODES, default='auto')
     drums.add_argument("--device", choices=MODES, default='auto')
@@ -92,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
             result = [str(path) for path in paths]
         elif args.command == "split-drums":
             result = [str(path) for path in run_pass('drums', args.file, args.output, args.cache, args.device).values()]
+        elif args.command == "dereverb":
+            result = [str(path) for path in run_pass('dereverb', args.file, args.output, args.cache,
+                                                      args.device, model=args.model).values()]
         elif args.command == "export":
             from .audio.exports import export_stems
             from .projects import describe_project
@@ -122,7 +133,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.output, args.model, args.cache, youtube=bool(args.youtube), stems=args.stems,
                 group=args.group, split_guitar=args.split_guitar, trim=trim, split_drums=args.split_drums,
                 devices=device_modes(dict(separation=args.separation_device, guitar=args.guitar_device,
-                                          drums=args.drums_device)),
+                                          drums=args.drums_device, dereverb=args.dereverb_device)),
+                dereverb=args.dereverb,
             )]
         print(json.dumps(result, indent=2))
         return 0

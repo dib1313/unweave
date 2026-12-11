@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 MODES = ('auto', 'cpu', 'cuda')
-PASSES = ('separation', 'guitar', 'drums')
+PASSES = ('separation', 'guitar', 'drums', 'dereverb')
 PASCAL_TORCH = '2.7.1+cu118'
 PASCAL_VISION = '0.22.1+cu118'
 
@@ -45,7 +45,7 @@ def log_device(label, device):
     print(f'Device | {label}: {name}', file=sys.stderr, flush=True)
 
 
-def _windows_python(kind, env):
+def _windows_python(kind, env, model=None):
     appdata = os.environ.get('LOCALAPPDATA')
     if not appdata:
         return sys.executable
@@ -58,7 +58,7 @@ def _windows_python(kind, env):
     cuda_check = 'import torch; assert torch.cuda.is_available(), "NVIDIA CUDA is unavailable"'
     if subprocess.run([str(python), '-I', '-c', cuda_check], env=env).returncode:
         raise RuntimeError('NVIDIA CUDA is unavailable in the Pascal runtime.')
-    if kind == 'guitar':
+    if kind == 'guitar' or (kind == 'dereverb' and model != 'mdx23c'):
         imports = 'import soundfile,numpy,beartype,einops,rotary_embedding_torch; from librosa import filters; filters.mel(sr=44100,n_fft=2048)'
         packages = ['numpy>=1.26', 'soundfile>=0.12', 'librosa==0.11.0', 'beartype>=0.18.5,<0.19',
                     'einops>=0.8', 'rotary-embedding-torch>=0.6.1,<0.7', 'audioread>=3']
@@ -84,6 +84,9 @@ def _local(kind, source, output, cache, device, model=None, trim=None, replace_s
     if kind == 'guitar':
         from .guitar_split import split_guitar
         paths = split_guitar(source, output, cache, trim, replace_source, device=device, strict_cuda=True)
+    elif kind == 'dereverb':
+        from .vocal_dereverb import split_vocals
+        paths = split_vocals(source, output, cache, model, device=device)
     else:
         from .drum_split import split_drums
         paths = split_drums(source, output, cache, device=device)
@@ -92,7 +95,7 @@ def _local(kind, source, output, cache, device, model=None, trim=None, replace_s
 
 def _cuda_pass(kind, source, output, cache, model, trim, replace_source):
     env = dict(os.environ, PYTHONNOUSERSITE='1', PYTHONIOENCODING='utf-8')
-    python = _windows_python(kind, env) if sys.platform == 'win32' else sys.executable
+    python = _windows_python(kind, env, model) if sys.platform == 'win32' else sys.executable
     bootstrap = ("import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); "
                  "runpy.run_module('unweave.audio.device_pass',run_name='__main__')")
     with tempfile.TemporaryDirectory(prefix='.cuda-pass-', dir=output) as temporary:
