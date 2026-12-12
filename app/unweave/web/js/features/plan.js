@@ -559,6 +559,40 @@ function render(plan, commit) {
 
 let pending = null;
 
+function bindPlanDivider(dialog) {
+  const divider = dialog.querySelector('#plan-divider');
+  const stage = dialog.querySelector('#plan-stage');
+  const options = dialog.querySelector('#plan-options');
+  const body = divider.parentElement;
+  const min = Number(divider.getAttribute('aria-valuemin'));
+  const max = Number(divider.getAttribute('aria-valuemax'));
+  let gripOffset = 0;
+  const resize = value => {
+    const share = Math.round(Math.max(min, Math.min(max, value)));
+    body.style.setProperty('--plan-graph-share', `${share}%`);
+    divider.setAttribute('aria-valuenow', String(share));
+  };
+  divider.onpointerdown = event => {
+    if (event.button !== 0) return;
+    gripOffset = event.clientY - divider.getBoundingClientRect().top;
+    divider.focus();
+    divider.setPointerCapture(event.pointerId);
+  };
+  divider.onpointermove = event => {
+    if (!divider.hasPointerCapture(event.pointerId)) return;
+    const graph = stage.getBoundingClientRect();
+    const available = options.getBoundingClientRect().bottom - graph.top;
+    if (available > 0) resize(100 * (event.clientY - graph.top - gripOffset) / available);
+  };
+  divider.onkeydown = event => {
+    const share = Number(divider.getAttribute('aria-valuenow'));
+    const next = {ArrowUp: share - 5, ArrowDown: share + 5, Home: min, End: max}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    resize(next);
+  };
+}
+
 /** Open the plan dialog. Resolves with the plan request, or null when cancelled.
  *  It only describes the work: starting the job stays with the normal button. */
 export function openPlanDialog({initial, title} = {}) {
@@ -583,6 +617,7 @@ export function openPlanDialog({initial, title} = {}) {
 
     if (title) document.getElementById('plan-title').textContent = title;
     applyNodeTokens();
+    bindPlanDivider(dialog);
 
     document.getElementById('plan-confirm').onclick = () => {
       state.confirmed = true;

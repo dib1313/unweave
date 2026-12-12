@@ -11,24 +11,31 @@ export function dereverbSelect(selected = '', optional = false) {
   const star = el('button', 'btn btn-ghost btn-sm dereverb-favorite');
   star.type = 'button';
   if (optional) select.append(new Option(t('dereverb.off'), ''));
-  for (const model of models) {
+  const options = models.map(model => {
     const name = model.mono ? `${model.label} · ${t('dereverb.mono')}` : model.label;
-    select.append(new Option(name, model.id));
-  }
+    const option = new Option(name, model.id);
+    select.append(option);
+    return {option, name};
+  });
   select.value = models.some(model => model.id === selected)
     ? selected : (optional ? '' : models[0]?.id || '');
 
+  let saving = false;
   function updateStar() {
-    const favored = Boolean(select.value && select.value === store.state.dereverb?.favorite);
+    const favorite = store.state.dereverb?.favorite;
+    for (const {option, name} of options) {
+      option.text = option.value === favorite ? `★ ${name}` : name;
+    }
+    const favored = Boolean(select.value && select.value === favorite);
     star.textContent = favored ? '★' : '☆';
     star.title = t(favored ? 'dereverb.favoriteRemove' : 'dereverb.favoriteAdd');
     star.setAttribute('aria-label', star.title);
     star.setAttribute('aria-pressed', String(favored));
-    star.disabled = !select.value;
+    star.disabled = saving || !select.value;
   }
   select.addEventListener('change', updateStar);
   star.onclick = async () => {
-    star.disabled = true;
+    saving = star.disabled = true;
     try {
       const {favorite} = await api('/api/settings/dereverb-favorite', {
         model: select.value === store.state.dereverb.favorite ? null : select.value,
@@ -37,6 +44,7 @@ export function dereverbSelect(selected = '', optional = false) {
     } catch (error) {
       notice(error.message, 'error');
     } finally {
+      saving = false;
       updateStar();
     }
   };

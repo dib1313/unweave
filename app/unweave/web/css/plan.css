@@ -59,17 +59,15 @@
 
 /* ---- body ---- */
 .plan-body {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 14px;
+  display: grid;
+  grid-template-rows: minmax(0, var(--plan-graph-share, 64%)) 16px minmax(0, 1fr);
+  flex: 1 1 0;
   padding: 18px 22px 0;
   min-height: 0;
 }
 
 .plan-stage {
   position: relative;
-  flex: 1 1 auto;
   display: flex;
   min-height: 0;
   overflow: auto;
@@ -80,6 +78,23 @@
     var(--bg);
   padding: 18px 20px;
 }
+
+.plan-divider {
+  display: grid;
+  place-items: center;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.plan-divider::after {
+  content: '';
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+
+.plan-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
 
 .plan-canvas {
   position: relative;
@@ -352,12 +367,15 @@
 /* ---- run schedule aside ---- */
 .plan-aside {
   display: grid;
-  flex: none;
   grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
   min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
 }
+
+.plan-aside:has(.plan-warning[hidden]) { grid-template-columns: minmax(0, 1fr); }
 
 .plan-run {
   border: 1px solid var(--line);

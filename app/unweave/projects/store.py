@@ -142,6 +142,14 @@ def _ambience_tracks(project, stems, original, settings, vocal, active_vocal, vo
         if append_pair(directory / filename, filename, stem["name"], stem["offset"],
                        muted=bool(stem.get("guitar_reference"))):
             stem["muted"] = True
+    # Ambience pairs can sit between their sources. Keep the primary guitar tracks adjacent.
+    reference = next((stem for stem in stems if stem.get("guitar_reference")), None)
+    if reference is not None:
+        splits = {filename: stem for filename, stem in by_file.items()
+                  if Path(filename).stem.split("--split--", 1)[0] in {"lead", "rhythm"}}
+        tracks = [track for track in tracks if track["file"] not in splits]
+        after_reference = tracks.index(reference) + 1
+        tracks[after_reference:after_reference] = splits.values()
     return tracks, inventory
 
 

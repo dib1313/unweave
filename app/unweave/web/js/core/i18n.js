@@ -226,8 +226,7 @@ const STRINGS = {
   'mixer.resetMix': {en: 'Reset mix', vi: 'Đặt lại bàn trộn'},
 
   'loading.stemsDefault': {en: 'Loading stems…', vi: 'Đang tải track…'},
-  'loading.item': {en: 'Loading {name}…', vi: 'Đang tải {name}…'},
-  'loading.itemOf': {en: 'Loading {name} · {index} of {total}', vi: 'Đang tải {name} · {index}/{total}'},
+  'loading.tracks': {en: 'Loading tracks · {completed} of {total} ready', vi: 'Đang tải track · {completed}/{total} đã sẵn sàng'},
   'loading.loaded': {en: 'Loaded', vi: 'Đã tải xong'},
   'loading.originalWaveform': {en: 'Loading the original waveform…', vi: 'Đang tải dạng sóng gốc…'},
 
@@ -265,6 +264,7 @@ const STRINGS = {
   'stem.rhythm': {en: 'Rhythm', vi: 'Rhythm'},
 
   'plan.title': {en: 'Separation plan', vi: 'Kế hoạch tách'},
+  'plan.resize': {en: 'Resize diagram and model panels', vi: 'Đổi kích thước sơ đồ và bảng mô hình'},
   'plan.sub': {en: 'Pick each stem’s fate. Anything folded in is mixed into <code>other.flac</code> and never written on its own. This only sets the plan — Start runs it.', vi: 'Chọn số phận cho từng stem. Stem được gộp sẽ trộn vào <code>other.flac</code> và không được ghi thành file riêng. Ở đây chỉ thiết lập kế hoạch — nút Bắt đầu mới chạy.'},
   'plan.original': {en: 'Original', vi: 'Gốc'},
   'plan.otherFile': {en: 'other.flac', vi: 'other.flac'},

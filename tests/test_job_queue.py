@@ -384,6 +384,7 @@ class ThreadShareTests(unittest.TestCase):
 class SavedGuitarSplitTests(unittest.TestCase):
     def test_two_models_keep_the_same_original_and_both_pairs(self):
         from unweave.audio.guitar_results import guitar_result, guitar_result_files, reusable_guitar_results
+        from unweave.audio.vocal_results import file_signature, result_files
         from unweave.projects import describe_project
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -404,9 +405,19 @@ class SavedGuitarSplitTests(unittest.TestCase):
             cached = reusable_guitar_results(source, settings)
             self.assertEqual([entry["model"] for entry in cached], ["listra92", "drypaint"])
             self.assertTrue(all((stems / name).exists() for entry in cached for name in guitar_result_files(entry)))
+            (stems / "bass.flac").write_bytes(b"bass" * 20)
+            ambience = {"model": "sucial", "device": "cpu", "track": source.name,
+                        "source": file_signature(source)}
+            ambience_files = result_files(ambience)
+            for name in ambience_files:
+                (stems / name).write_bytes(b"track" * 20)
+            settings["track_dereverb"] = {source.name: {"active": "sucial", "results": {"sucial": ambience}}}
+            (stems / "separation.json").write_text(json.dumps(settings), encoding="utf-8")
+
             exposed = describe_project(project)["stems"]
-            self.assertEqual([item["file"] for item in exposed], ["guitar.flac", *guitar_result_files(cached[-1])])
-            self.assertTrue(exposed[0]["muted"])
+            self.assertEqual([item["file"] for item in exposed],
+                             ["guitar.flac", *guitar_result_files(cached[-1]), *ambience_files, "bass.flac"])
+            self.assertEqual([bool(item.get("muted")) for item in exposed], [True, False, False, True, True, False])
             self.assertEqual(source.read_bytes(), b"guitar" * 20)
 
 

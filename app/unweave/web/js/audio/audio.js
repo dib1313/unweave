@@ -76,7 +76,6 @@ export async function loadAudio(project) {
   const signal = store.controller.signal;
   const items = buildLoadItems(project, root);
   if (!items.length) { $('audio-status').textContent = ''; return; }
-  const tracks = [];
   const pills = buildStemPills(items);
   // Every file's share of the bar is fixed up front from the sizes the project already
   // lists. Summing only the sizes seen so far made the bar hit 100% after the first file,
@@ -86,26 +85,38 @@ export async function loadAudio(project) {
   const fallback = sizes.length ? sizes.reduce((a, b) => a + b, 0) / sizes.length : 1;
   const weights = known.map(size => size || fallback);
   const totalWeight = weights.reduce((a, b) => a + b, 0);
-  let shown = 0;
+  const fractions = items.map(() => 0);
+  let completed = 0;
   const report = (i, part) => {
-    const done = weights.slice(0, i).reduce((a, b) => a + b, 0);
-    shown = Math.max(shown, (done + weights[i] * Math.max(0, Math.min(1, part))) / totalWeight);
-    setLoadingProgress(t('loading.itemOf', {name: items[i].name, index: i + 1, total: items.length}), shown);
+    if (signal.aborted) return;
+    fractions[i] = Math.max(fractions[i], part);
+    const progress = fractions.reduce((sum, fraction, index) => sum + fraction * weights[index], 0);
+    setLoadingProgress(t('loading.tracks', {completed, total: items.length}), progress / totalWeight);
   };
   $('audio-loading').hidden = false;
-  setLoadingProgress(t('loading.item', {name: items[0].name}), 0);
+  report(0, 0);
   try {
-    for (const [i, item] of items.entries()) {
+    const context = player.ensureContext();
+    const tracks = await Promise.all(items.map(async (item, i) => {
       pills.get(item.file)?.classList.add('loading');
-      report(i, 0);
-      const encoded = await fetchWithProgress(item.url, signal, (got, total) => report(i, total ? got / total : 0))
-        .catch(error => { throw new Error(t('audio.loadFailed', {name: item.name, error: error.message})); });
-      if (epoch !== store.loading) return;
-      const buffer = await player.ensureContext().decodeAudioData(encoded);
-      if (epoch !== store.loading) return;
-      pills.get(item.file)?.classList.replace('loading', 'done');
-      tracks.push({...item, buffer});
-    }
+      try {
+        const encoded = await fetchWithProgress(item.url, signal, (got, total) => {
+          if (total) report(i, 0.9 * Math.min(1, got / total));
+        });
+        signal.throwIfAborted();
+        report(i, 0.9);
+        const buffer = await context.decodeAudioData(encoded);
+        signal.throwIfAborted();
+        pills.get(item.file)?.classList.replace('loading', 'done');
+        completed++;
+        report(i, 1);
+        return {...item, buffer};
+      } catch (error) {
+        signal.throwIfAborted();
+        throw new Error(t('audio.loadFailed', {name: item.name, error: error.message}));
+      }
+    }));
+    if (epoch !== store.loading) return;
     setLoadingProgress(t('loading.loaded'), 1);
     for (const track of tracks) track.projectOffset = Number(track.offset) || 0;
     const trim = project.separation?.trim;
@@ -142,6 +153,7 @@ export async function loadAudio(project) {
       $('audio-status').textContent = t('audio.playingSectionFromStart', {end: formatClock(section.end - section.start, 1), length: (section.end - section.start).toFixed(1)});
     } else if (stemTracks.length && sectionStart > 0) {
       await player.seek(sectionStart);
+      if (epoch !== store.loading) return;
       $('seek').value = sectionStart;
       $('elapsed').textContent = time(sectionStart);
       $('audio-status').textContent = t('audio.playingSectionRange', {start: formatClock(sectionStart, 1), end: formatClock(sectionEnd, 1), length: (sectionEnd - sectionStart).toFixed(1)});
@@ -153,7 +165,8 @@ export async function loadAudio(project) {
     renderTracks();
     $('audio-loading').hidden = true;
   } catch (error) {
-    if (epoch !== store.loading || error.name === 'AbortError') return;
+    if (epoch !== store.loading || signal.aborted) return;
+    store.controller.abort();
     $('audio-loading').hidden = true;
     $('audio-status').replaceChildren(el('span', '', t('audio.couldNotLoad', {error: error.message})));
     const retry = el('button', 'text-button', t('audio.retry'));
