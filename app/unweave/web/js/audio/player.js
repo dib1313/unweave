@@ -32,10 +32,14 @@ export class StemPlayer {
       ? this.offset + Math.max(0, this.context.currentTime - this.startedAt) * this.playbackRate : this.offset);
   }
   stopNodes() {
-    for (const {source, gain} of this.nodes) {
+    for (const {source, gain, routing} of this.nodes) {
       source.onended = null;
       try { source.stop(); } catch (_) { /* Already ended. */ }
       source.disconnect(); gain.disconnect();
+      if (routing) {
+        routing.splitter.disconnect();
+        for (const node of Object.values(routing.outputs)) node.disconnect();
+      }
     }
     this.nodes = [];
     if (this.tempoNode) {
@@ -61,7 +65,8 @@ export class StemPlayer {
   setTracks(tracks, duration = null) {
     this.clear();
     this.tracks = tracks.map(t => ({...t, offset: Number(t.offset) || 0,
-      bufferOffset: Number(t.bufferOffset) || 0, muted: Boolean(t.muted), defaultMuted: Boolean(t.muted), solo: false, volume: 1}));
+      bufferOffset: Number(t.bufferOffset) || 0, muted: Boolean(t.muted), defaultMuted: Boolean(t.muted),
+      solo: false, volume: 1, channel: 'stereo'}));
     const natural = Math.max(0, ...this.tracks.map(t =>
       t.offset + Math.max(0, t.buffer.duration - t.bufferOffset)));
     this.duration = Number.isFinite(duration) && duration > 0 ? duration : natural;
@@ -117,7 +122,8 @@ export class StemPlayer {
         const gain = context.createGain();
         source.buffer = track.buffer;
         source.playbackRate.value = this.playbackRate;
-        source.connect(gain).connect(destination);
+        const routing = this.routeChannels(context, source, gain, track);
+        gain.connect(destination);
         gain.gain.value = this.trackGain(track);
         if (!this.tempoNode && trackEnd >= this.duration - 0.02) {
           source.onended = () => {
@@ -126,7 +132,7 @@ export class StemPlayer {
             }
           };
         }
-        this.nodes.push({source, gain, track});
+        this.nodes.push({source, gain, track, routing});
         // start() takes a duration in source-buffer seconds regardless of rate.
         source.start(when, bufferOffset, Math.min(available, remaining));
       }
@@ -162,13 +168,38 @@ export class StemPlayer {
     this.offset = Math.max(0, Math.min(this.duration, seconds));
     if (resume) await this.play();
   }
+  routeChannels(context, source, gain, track) {
+    if (track.buffer.numberOfChannels === 1) {
+      source.connect(gain);
+      return null;
+    }
+    const splitter = context.createChannelSplitter(2);
+    const outputs = {stereo: context.createGain(), left: context.createGain(), right: context.createGain()};
+    source.connect(outputs.stereo);
+    source.connect(splitter);
+    splitter.connect(outputs.left, 0);
+    splitter.connect(outputs.right, 1);
+    // The stereo gain uses speaker upmixing to copy either mono splitter output to both ears.
+    gain.channelCount = 2;
+    gain.channelCountMode = 'explicit';
+    for (const [mode, output] of Object.entries(outputs)) {
+      output.gain.value = Number(mode === track.channel);
+      output.connect(gain);
+    }
+    return {splitter, outputs};
+  }
   trackGain(track) {
     const soloing = this.tracks.some(t => t.solo);
     return track.muted || (soloing && !track.solo) ? 0 : track.volume;
   }
   updateMix() {
-    for (const {gain, track} of this.nodes) {
+    for (const {gain, track, routing} of this.nodes) {
       gain.gain.setTargetAtTime(this.trackGain(track), this.context.currentTime, 0.015);
+      if (routing) {
+        for (const [mode, output] of Object.entries(routing.outputs)) {
+          output.gain.setTargetAtTime(Number(mode === track.channel), this.context.currentTime, 0.008);
+        }
+      }
     }
   }
   setVolume(value) {

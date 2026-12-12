@@ -1,7 +1,7 @@
 /* ---------- Responsive ---------- */
 @media (max-width: 1180px) {
   .resep-card .stem-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .track { grid-template-columns: 130px minmax(0, 1fr) 210px; }
+  .track { grid-template-columns: 130px minmax(0, 1fr) 250px; }
   .knob-group input[type=range] { width: 80px; }
 }
 @media (max-width: 980px) {
@@ -16,6 +16,9 @@
   .progress-view:not(.compact) { grid-template-columns: 1fr; justify-items: center; }
   .progress-view:not(.compact) .pv-body { width: 100%; }
   .pv-steps { flex-wrap: wrap; }
+}
+@media (max-width: 760px) {
+  .track { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
 @media (max-width: 640px) {
   .setup-grid { grid-template-columns: minmax(0, 1fr); }

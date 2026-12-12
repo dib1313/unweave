@@ -75,7 +75,7 @@ function renderSongTrim(project) {
   }
   const duration = original.buffer.duration;
   const trim = storedTrim(project, duration);
-  const key = `${project.id}:${duration}:${trim ? `${trim.start}-${trim.end}` : 'full'}`;
+  const key = `${project.id}:${project.original_version}:${duration}:${trim ? `${trim.start}-${trim.end}` : 'full'}`;
   if (store.songTrimEditor && store.songTrimKey === key) {
     renderSongChip();
     return;
@@ -201,7 +201,7 @@ export function renderSong() {
     }
   }
   if (!busyHere && !$('resep-panel').hidden) renderSongTrim(project);
-  const signature = JSON.stringify([store.state.root, project.id, project.stems, project.original]);
+  const signature = JSON.stringify([store.state.root, project.id, project.stems, project.original, project.original_version]);
   if (signature !== store.audioSignature && !busyHere) {
     store.audioSignature = signature;
     loadAudio(project)

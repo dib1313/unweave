@@ -9,6 +9,35 @@ import {formatClock} from './trim.js';
 import {t, onLangChange} from '../core/i18n.js';
 export const player = new StemPlayer();
 player.onError = error => notice(error.message);
+
+// Reuse decoded samples when revisiting songs or switching a song's saved stems.
+// Track offsets and mix settings are rebuilt from the current project on every load.
+const decodedTracks = new Map();
+const decodedBudget = 192 * 1024 * 1024;
+let decodedBytes = 0;
+
+function decodedTrack(key) {
+  const entry = decodedTracks.get(key);
+  if (!entry) return null;
+  decodedTracks.delete(key);
+  decodedTracks.set(key, entry);
+  return entry.buffer;
+}
+
+function rememberTrack(key, buffer) {
+  const bytes = buffer.length * buffer.numberOfChannels * Float32Array.BYTES_PER_ELEMENT;
+  if (key === null || bytes > decodedBudget) return;
+  decodedBytes -= decodedTracks.get(key)?.bytes ?? 0;
+  decodedTracks.delete(key);
+  while (decodedBytes + bytes > decodedBudget) {
+    const [oldest, entry] = decodedTracks.entries().next().value;
+    decodedTracks.delete(oldest);
+    decodedBytes -= entry.bytes;
+  }
+  decodedTracks.set(key, {buffer, bytes});
+  decodedBytes += bytes;
+}
+
 export function clearAudio() {
   store.controller?.abort(); store.loading++; player.clear();
   store.songTrimEditor?.stopPreview();
@@ -39,19 +68,21 @@ export function setLoadingProgress(label, fraction) {
 export async function fetchWithProgress(url, signal, onBytes) {
   const response = await fetch(url, {headers: {'X-Unweave-Token': token}, signal});
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const total = Number(response.headers.get('Content-Length')) || 0;
-  if (!response.body) { onBytes(total, total); return new Uint8Array(await response.arrayBuffer()).buffer; }
+  const total = Number(response.headers.get('Content-Length'));
+  if (!response.body || total <= 0 || !Number.isSafeInteger(total) || response.headers.has('Content-Encoding')) {
+    return response.arrayBuffer();
+  }
   const reader = response.body.getReader();
-  const chunks = []; let received = 0;
+  const buffer = new Uint8Array(total);
+  let received = 0;
   for (;;) {
     const {done, value} = await reader.read();
     if (done) break;
-    chunks.push(value); received += value.length;
+    buffer.set(value, received);
+    received += value.length;
     onBytes(received, total);
   }
-  const buffer = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) { buffer.set(chunk, offset); offset += chunk.length; }
+  if (received !== total) throw new Error(t('audio.incompleteTrack'));
   return buffer.buffer;
 }
 export function buildLoadItems(project, root) {
@@ -61,6 +92,7 @@ export function buildLoadItems(project, root) {
   // can be previewed before choosing what to separate.
   if (project.original) {
     items.push({name: t('track.original'), file: ORIGINAL_FILE, offset: 0, bytes: project.original_bytes, muted: project.stems.length > 0,
+      version: project.original_version ? `${project.original}:${project.original_version}` : null,
       url: `${projectUrl(project.id)}/original?${new URLSearchParams({root})}`});
   }
   for (const item of project.stems) {
@@ -72,8 +104,9 @@ export async function loadAudio(project) {
   clearAudio();
   const epoch = store.loading;
   const root = store.state.root;
-  store.controller = new AbortController();
-  const signal = store.controller.signal;
+  const controller = new AbortController();
+  store.controller = controller;
+  const {signal} = controller;
   const items = buildLoadItems(project, root);
   if (!items.length) { $('audio-status').textContent = ''; return; }
   const pills = buildStemPills(items);
@@ -87,26 +120,35 @@ export async function loadAudio(project) {
   const totalWeight = weights.reduce((a, b) => a + b, 0);
   const fractions = items.map(() => 0);
   let completed = 0;
+  let progressFrame = 0;
+  function showProgress() {
+    progressFrame = 0;
+    if (signal.aborted) return;
+    const progress = fractions.reduce((sum, fraction, index) => sum + fraction * weights[index], 0);
+    setLoadingProgress(t('loading.tracks', {completed, total: items.length}), progress / totalWeight);
+  }
   const report = (i, part) => {
     if (signal.aborted) return;
     fractions[i] = Math.max(fractions[i], part);
-    const progress = fractions.reduce((sum, fraction, index) => sum + fraction * weights[index], 0);
-    setLoadingProgress(t('loading.tracks', {completed, total: items.length}), progress / totalWeight);
+    if (!progressFrame) progressFrame = requestAnimationFrame(showProgress);
   };
   $('audio-loading').hidden = false;
-  report(0, 0);
+  showProgress();
   try {
     const context = player.ensureContext();
     const tracks = await Promise.all(items.map(async (item, i) => {
       pills.get(item.file)?.classList.add('loading');
       try {
-        const encoded = await fetchWithProgress(item.url, signal, (got, total) => {
-          if (total) report(i, 0.9 * Math.min(1, got / total));
-        });
-        signal.throwIfAborted();
-        report(i, 0.9);
-        const buffer = await context.decodeAudioData(encoded);
-        signal.throwIfAborted();
+        const key = item.version == null ? null : JSON.stringify([item.url, item.version, item.bytes]);
+        let buffer = decodedTrack(key);
+        if (!buffer) {
+          const encoded = await fetchWithProgress(item.url, signal, (got, total) => report(i, 0.9 * got / total));
+          signal.throwIfAborted();
+          report(i, 0.9);
+          buffer = await context.decodeAudioData(encoded);
+          signal.throwIfAborted();
+          rememberTrack(key, buffer);
+        }
         pills.get(item.file)?.classList.replace('loading', 'done');
         completed++;
         report(i, 1);
@@ -117,6 +159,7 @@ export async function loadAudio(project) {
       }
     }));
     if (epoch !== store.loading) return;
+    cancelAnimationFrame(progressFrame);
     setLoadingProgress(t('loading.loaded'), 1);
     for (const track of tracks) track.projectOffset = Number(track.offset) || 0;
     const trim = project.separation?.trim;
@@ -166,20 +209,22 @@ export async function loadAudio(project) {
     $('audio-loading').hidden = true;
   } catch (error) {
     if (epoch !== store.loading || signal.aborted) return;
-    store.controller.abort();
+    controller.abort();
     $('audio-loading').hidden = true;
     $('audio-status').replaceChildren(el('span', '', t('audio.couldNotLoad', {error: error.message})));
     const retry = el('button', 'text-button', t('audio.retry'));
     retry.onclick = () => loadAudio(project);
     $('audio-status').append(retry);
+  } finally {
+    cancelAnimationFrame(progressFrame);
   }
 }
 // Draws the buffer on the player's timeline: `offset` is where it starts on that
 // timeline, `bufferOffset` where in the buffer playback starts, and `timeline` the
 // timeline's length. Stretches outside the buffer (a section split's lead and rhythm
 // before and after their section) draw as a flat line.
-export function drawWave(canvas, buffer, color, {offset = 0, bufferOffset = 0, timeline = null} = {}) {
-  const width = Math.max(150, canvas.clientWidth);
+export function drawWave(canvas, buffer, color, {offset = 0, bufferOffset = 0, timeline = null, width = canvas.clientWidth} = {}) {
+  width = Math.max(150, width);
   const scale = window.devicePixelRatio || 1;
   canvas.width = width * scale; canvas.height = 48 * scale;
   const context = canvas.getContext('2d'); context.scale(scale, scale);
@@ -201,7 +246,8 @@ export function drawWave(canvas, buffer, color, {offset = 0, bufferOffset = 0, t
   }
 }
 export function renderTracks() {
-  $('tracks').replaceChildren();
+  const rows = document.createDocumentFragment();
+  const waves = [];
   for (const [index, track] of player.tracks.entries()) {
     const isOriginal = track.file === ORIGINAL_FILE;
     const stemName = track.file.replace(/\.(flac|wav)$/i, '');  // FLAC since 1.2.1; older projects keep WAV
@@ -274,15 +320,38 @@ export function renderTracks() {
       button.onclick = () => { track[key] = !track[key]; player.updateMix(); syncTrackControls(); };
       button.dataset.control = key; controls.append(button);
     }
-    const range = el('input'); range.type = 'range'; range.min = 0; range.max = 1; range.step = .01; range.value = track.volume;
+    for (const [channel, text] of [['left', 'L'], ['right', 'R']]) {
+      const button = el('button', '', text);
+      button.type = 'button';
+      button.dataset.channel = channel;
+      button.title = t(`audio.${channel}Label`, {name: track.name});
+      button.setAttribute('aria-label', button.title);
+      button.disabled = track.buffer.numberOfChannels < 2;
+      button.onclick = () => {
+        track.channel = track.channel === channel ? 'stereo' : channel;
+        player.updateMix();
+        syncTrackControls();
+      };
+      controls.append(button);
+    }
+    const range = el('input'); range.type = 'range'; range.min = 0; range.max = 1.25; range.step = .01; range.value = track.volume;
     range.setAttribute('aria-label', t('audio.volumeLabel', {name: track.name}));
-    const value = el('span', 'volume-value', `${Math.round(track.volume * 100)}%`);
-    range.oninput = () => { track.volume = Number(range.value); value.textContent = `${Math.round(track.volume * 100)}%`; player.updateMix(); };
-    controls.append(range, value); row.append(label, wave, controls); $('tracks').append(row);
-    drawWave(canvas, track.buffer, color,
-      {offset: track.offset || 0, bufferOffset: track.bufferOffset || 0, timeline: player.duration});
+    const value = el('span', 'volume-value');
+    const showVolume = () => {
+      value.textContent = `${Math.round(track.volume * 100)}%`;
+      range.setAttribute('aria-valuetext', value.textContent);
+    };
+    showVolume();
+    range.oninput = () => { track.volume = Number(range.value); showVolume(); player.updateMix(); };
+    controls.append(range, value); row.append(label, wave, controls); rows.append(row);
+    waves.push({canvas, track, color});
   }
+  $('tracks').replaceChildren(rows);
   syncTrackControls();
+  const widths = waves.map(({canvas}) => canvas.clientWidth);
+  waves.forEach(({canvas, track, color}, i) => drawWave(canvas, track.buffer, color, {
+    offset: track.offset || 0, bufferOffset: track.bufferOffset || 0, timeline: player.duration, width: widths[i],
+  }));
 }
 export function syncTrackControls() {
   [...$('tracks').children].forEach((row, i) => {
@@ -290,6 +359,9 @@ export function syncTrackControls() {
     row.classList.toggle('muted', player.trackGain(track) === 0);
     row.querySelector('[data-control=muted]').setAttribute('aria-pressed', String(track.muted));
     row.querySelector('[data-control=solo]').setAttribute('aria-pressed', String(track.solo));
+    for (const button of row.querySelectorAll('[data-channel]')) {
+      button.setAttribute('aria-pressed', String(track.channel === button.dataset.channel));
+    }
   });
 }
 onLangChange(() => {

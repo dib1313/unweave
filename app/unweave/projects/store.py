@@ -293,10 +293,11 @@ def describe_project(path: Path) -> dict:
     stems, inventory = _ambience_tracks(path, stems, original, separation, vocal, active, vocal_results)
     cover = cover_path(path, data)
     # Lets the player size the loading bar before any download starts.
-    original_bytes = (path / original).stat().st_size if original else 0
+    original_stat = (path / original).stat() if original else None
     return {"id": path.name, **fields, "cover": cover.name if cover else None,
             "title": fields["title"] or (Path(original).stem if original else path.name),
-            "original": original, "original_bytes": original_bytes, "stems": stems,
+            "original": original, "original_bytes": original_stat.st_size if original_stat else 0,
+            "original_version": str(original_stat.st_mtime_ns) if original_stat else None, "stems": stems,
             "separation": separation, "vocal_results": list(vocal_results), "dereverb_tracks": inventory,
             "guitar_results": [{"model": entry["model"], "range": entry.get("range")} for entry in guitar_cache], "warnings": warnings}
 

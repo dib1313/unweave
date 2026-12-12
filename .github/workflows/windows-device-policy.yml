@@ -66,6 +66,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "device-selection-test-$env:GITHUB_RUN_NUMBER"
-          $notes = 'Windows x64 build. Library audio loads in parallel. Advanced Plan has a draggable divider and a scrollable model panel. The complete muted guitar sits directly above lead and rhythm. The favorite ambience model is marked with a star in the list.'
+          $notes = 'Windows x64 build. The Library reuses recently decoded audio and loads new tracks with less copying. Per-track L and R monitoring plays the selected channel in both ears. Track volume goes up to 125%.'
           gh release create $tag dist/Unweave-Device-Selection-Setup-x64.exe dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Device selection Windows test $env:GITHUB_RUN_NUMBER" --notes $notes
           if ($LASTEXITCODE) { throw 'Release publication failed; download the workflow artifact instead' }
