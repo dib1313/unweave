@@ -60,7 +60,7 @@ export function buildLoadItems(project, root) {
   // loadAudio) once they exist, and is the only track when they don't yet, so the song
   // can be previewed before choosing what to separate.
   if (project.original) {
-    items.push({name: t('track.original'), file: ORIGINAL_FILE, offset: 0, bytes: project.original_bytes,
+    items.push({name: t('track.original'), file: ORIGINAL_FILE, offset: 0, bytes: project.original_bytes, muted: project.stems.length > 0,
       url: `${projectUrl(project.id)}/original?${new URLSearchParams({root})}`});
   }
   for (const item of project.stems) {
@@ -121,22 +121,15 @@ export async function loadAudio(project) {
     }
     if (section) {
       for (const track of tracks) {
-        if (track.file === ORIGINAL_FILE) {
-          track.offset = 0;
-          track.bufferOffset = section.start;
-        } else {
-          track.offset = Math.max(0, (Number(track.offset) || 0) - section.start);
-          track.bufferOffset = 0;
-        }
+        const offset = Number(track.offset) || 0;
+        track.offset = Math.max(0, offset - section.start);
+        track.bufferOffset = Math.max(0, section.start - offset);
       }
     }
     player.setTracks(tracks, section ? section.end - section.start : null);
     // Hear the separated result by default when there's one to hear; Original stays
     // available to solo for comparison. With no stems yet, Original is the only track
     // and plays normally.
-    const hasStems = project.stems.length > 0;
-    const originalTrack = player.tracks.find(t => t.file === ORIGINAL_FILE);
-    if (originalTrack && hasStems) originalTrack.muted = true;
     $('seek').max = player.duration;
     $('duration').textContent = time(player.duration);
     for (const id of ['play', 'restart', 'seek', 'reset-mix', 'playback-speed', 'reset-speed']) $(id).disabled = false;
@@ -152,7 +145,7 @@ export async function loadAudio(project) {
       $('seek').value = sectionStart;
       $('elapsed').textContent = time(sectionStart);
       $('audio-status').textContent = t('audio.playingSectionRange', {start: formatClock(sectionStart, 1), end: formatClock(sectionEnd, 1), length: (sectionEnd - sectionStart).toFixed(1)});
-    } else if (hasStems && Math.max(...ends) - Math.min(...ends) > 0.25) {
+    } else if (stemTracks.length && Math.max(...ends) - Math.min(...ends) > 0.25) {
       $('audio-status').textContent = t('audio.differentDurations');
     } else {
       $('audio-status').textContent = '';
@@ -215,14 +208,12 @@ export function renderTracks() {
       split.onclick = () => { player.pause(); openSplitDialog(projectId, track); };
       label.querySelector('.track-name').append(split);
     }
-    if (!isOriginal && stemName === 'vocals') {
-      const split = el('button', 'btn btn-ghost btn-sm', t('dereverb.action'));
-      split.type = 'button';
-      split.dataset.dereverb = '';
-      split.disabled = jobPending(projectJob(store.selected));
-      split.onclick = () => { player.pause(); openDereverb(activeProject()); };
-      label.append(split);
-    }
+    const ambience = el('button', 'btn btn-ghost btn-sm', t('dereverb.action'));
+    ambience.type = 'button';
+    ambience.dataset.dereverb = '';
+    ambience.disabled = jobPending(projectJob(store.selected));
+    ambience.onclick = () => { player.pause(); openDereverb(activeProject(), track); };
+    label.append(ambience);
     if (!isOriginal && stemName === 'drums') {
       const split = el('button', 'btn btn-ghost btn-sm', t('drums.action'));
       split.type = 'button'; split.dataset.splitDrums = '';

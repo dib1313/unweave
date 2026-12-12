@@ -82,3 +82,34 @@ class VocalResultTests(unittest.TestCase):
                 write_audio(dest)
                 os.utime(dest, (1000, 1000))
             self.assertEqual(reusable_results(source, {'vocal_dereverb': record}), {})
+
+    def test_two_tracks_keep_separate_results_and_inherit_source_offsets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            stems = project / 'stems'
+            stems.mkdir()
+            sources = [stems / 'bass.wav', stems / 'lead.wav']
+            for source in sources:
+                write_audio(source)
+            settings = stems / 'separation.json'
+            atomic_json(settings, {'trim': {'start': 12, 'end': 20},
+                                   'lead_rhythm_split': {'trim': {'start': 14, 'end': 15}}})
+            for index, source in enumerate(sources):
+                stage = project / f'stage-{index}'
+                stage.mkdir()
+                model = 'anvuew'
+                record = {'model': model, 'device': 'cpu', 'generation': str(index) * 32,
+                          'source': file_signature(source)}
+                names = result_files(record)
+                for name in names:
+                    write_audio(stage / name)
+                record['files'] = [file_signature(stage / name) for name in names]
+                atomic_json(stage / 'separation.json', {'vocal_dereverb_results': {model: record}})
+                JobQueueMixin._publish_vocal_result(source, stage, model, track=source.name)
+            info = describe_project(project)
+            self.assertEqual(set(info['dereverb_tracks']), {'bass.wav', 'lead.wav'})
+            self.assertEqual([entry['offset'] for entry in info['stems']], [12, 12, 12, 14, 14, 14])
+            self.assertEqual([entry['name'] for entry in info['stems']],
+                             ['Bass', 'Bass dry', 'Bass ambience', 'Lead', 'Lead dry', 'Lead ambience'])
+            self.assertEqual([entry.get('muted', False) for entry in info['stems']],
+                             [True, False, False, True, False, False])

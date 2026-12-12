@@ -323,7 +323,28 @@ class JobQueueMixin:
             raise ValueError("Separate the vocal track first.")
         return directory / vocal
 
-    def load_dereverb(self, identifier, model):
+    def _dereverb_source(self, project, track):
+        if track is None:
+            return self._vocal_source(project), None
+        from ..audio.vocal_results import ORIGINAL_TRACK
+
+        info = describe_project(project)
+        directory = project / "stems"
+        if directory.exists() and (is_link_like(directory) or not directory.is_dir()):
+            raise ValueError("The stems folder must be a regular directory.")
+        if track == ORIGINAL_TRACK and info["original"]:
+            source = project / info["original"]
+        elif isinstance(track, str) and any(item["file"] == track for item in info["stems"]):
+            source = directory / track
+            if track == stem_file(directory, "vocals"):
+                track = None
+        else:
+            raise ValueError("The selected audio track is unavailable.")
+        if is_link_like(source) or not source.is_file():
+            raise ValueError("The selected audio track is unavailable.")
+        return source, track
+
+    def load_dereverb(self, identifier, model, track=None):
         from ..audio.vocal_dereverb import vocal_model
         from ..audio.vocal_results import reusable_results, validate_result_audio
         from ..audio.pipeline import _read_settings
@@ -332,34 +353,34 @@ class JobQueueMixin:
         with self.lock:
             project = project_path(self.require_root(), identifier)
             if any(job.get("project") == identifier for job in [*self.active_jobs.values(), *self.queue]):
-                raise ValueError("Wait for this song's job to finish before loading saved vocal tracks.")
-            source = self._vocal_source(project)
-            path = source.parent / 'separation.json'
+                raise ValueError("Wait for this song's job to finish before loading saved tracks.")
+            source, key = self._dereverb_source(project, track)
+            directory = project / "stems"
+            path = directory / 'separation.json'
             if is_link_like(path) or not path.is_file():
-                raise ValueError('No matching result for this vocal stem. Reprocess this model.')
+                raise ValueError('No matching result for this track. Reprocess this model.')
             settings = _read_settings(path)
-            results = reusable_results(source, settings)
+            results = reusable_results(source, settings, directory, track=key)
             if model not in results:
-                raise ValueError('No matching result for this vocal stem. Reprocess this model.')
+                raise ValueError('No matching result for this track. Reprocess this model.')
             entry = results[model]
-            validate_result_audio(source, entry)
-            settings['vocal_dereverb_results'] = results
-            settings['vocal_dereverb'] = entry
+            validate_result_audio(source, entry, directory)
+            self._set_dereverb_result(settings, key, results, entry)
             atomic_json(path, settings)
             return {"model": model}
 
-    def start_dereverb(self, identifier, model, device="auto"):
+    def start_dereverb(self, identifier, model, device="auto", track=None):
         from ..audio.vocal_dereverb import VOCAL_LEAVES, vocal_model
         vocal_model(model)
         modes = device_modes({"dereverb": device})
         with self.lock:
             project = project_path(self.require_root(), identifier)
-            source = self._vocal_source(project)
-            disk_need = probe_duration(source) * PCM_BYTES_PER_SECOND * 8
+            source, _ = self._dereverb_source(project, track)
+            disk_need = probe_duration(source) * PCM_BYTES_PER_SECOND * 12
             require_free_space(project, disk_need)
             job = {"id": uuid.uuid4().hex, "kind": "dereverb", "project": identifier,
                    "status": "queued", "started": time.time(), "finished": None, "error": None,
-                   "dereverb": model, "devices": modes, "stems": list(VOCAL_LEAVES), "group": [],
+                   "dereverb": model, "dereverb_track": track, "devices": modes, "stems": list(VOCAL_LEAVES), "group": [],
                    "phase": "prepare", "progress": 0, "step_progress": 0,
                    "eta": None, "step_eta": None, "pass_count": 1, "pass_index": 1,
                    "_project": project, "_original": None, "_stems": list(VOCAL_LEAVES),
@@ -641,7 +662,10 @@ class JobQueueMixin:
                 if job.get("dereverb") and job["kind"] == "separate":
                     from ..audio.vocal_dereverb import VOCAL_LEAVES
                     stems = [*stems, *VOCAL_LEAVES]
-                vocal_source = self._vocal_source(project) if job["kind"] == "dereverb" else None
+                if job["kind"] == "dereverb":
+                    vocal_source, track = self._dereverb_source(project, job.get("dereverb_track"))
+                else:
+                    vocal_source = None
                 if vocal_source:
                     self._expect_outputs(stage, stems, group, vocal_source=vocal_source)
                 else:
@@ -665,7 +689,8 @@ class JobQueueMixin:
                                    eta=0, guitar_report=report)
                         return
                     if vocal_source:
-                        self._publish_vocal_result(vocal_source, stage, job["dereverb"])
+                        self._publish_vocal_result(vocal_source, stage, job["dereverb"],
+                                                   track=track, directory=project / "stems")
                     else:
                         destination = project / "stems"
                         backup = Path(temporary) / "previous-stems"
@@ -702,7 +727,7 @@ class JobQueueMixin:
         python = [sys.executable, "-X", "faulthandler"]
         modes = device_modes(job.get("devices"))
         if job["kind"] == "dereverb":
-            source = self._vocal_source(project)
+            source, _ = self._dereverb_source(project, job.get("dereverb_track"))
             return [*python, '-m', 'unweave', 'dereverb', '--file', str(source),
                     '--output', str(stage), '--cache', str(self.cache),
                     '--model', job['dereverb'], '--device', modes['dereverb']]
@@ -769,25 +794,42 @@ class JobQueueMixin:
             (stage / f'guitar{extension}').unlink(missing_ok=True)
 
     @staticmethod
-    def _publish_vocal_result(source: Path, stage: Path, model: str):
+    def _set_dereverb_result(settings, track, results, entry):
+        if track is None:
+            settings["vocal_dereverb_results"] = results
+            settings["vocal_dereverb"] = entry
+        else:
+            if not isinstance(settings.get("track_dereverb"), dict):
+                settings["track_dereverb"] = {}
+            settings["track_dereverb"][track] = {"active": entry["model"], "results": results}
+
+    @staticmethod
+    def _publish_vocal_result(source: Path, stage: Path, model: str, *, track=None, directory=None):
         from ..audio.pipeline import _read_settings
         from ..audio.output_files import validate_outputs
-        from ..audio.vocal_results import reusable_results, result_files
+        from ..audio.vocal_results import file_signature, reusable_results, result_files
 
         staged = _read_settings(stage / "separation.json")
         result = reusable_results(source, staged, stage).get(model)
         if not result:
             raise ValueError("The vocal stem changed while processing. Run vocal dereverb again.")
-        settings_path = source.parent / "separation.json"
-        names = result_files(result)
-        validate_outputs(source, [settings_path, *(source.parent / name for name in names)])
+        directory = directory if directory is not None else source.parent
+        directory.mkdir(exist_ok=True)
+        if is_link_like(directory):
+            raise ValueError("The stems folder must be a regular directory.")
+        settings_path = directory / "separation.json"
+        staged_names = result_files(result)
+        if track is not None:
+            result = {**result, "track": track}
+        targets = [directory / name for name in result_files(result)]
+        validate_outputs(source, [settings_path, *targets])
         settings = _read_settings(settings_path)
-        results = reusable_results(source, settings)
-        settings["vocal_dereverb_results"] = {**results, model: result}
-        settings["vocal_dereverb"] = result
-        # Only the active-result pointer changes. REAPER can keep its media open.
-        for name in names:
-            (stage / name).replace(source.parent / name)
+        results = reusable_results(source, settings, directory, track=track)
+        # Keep previous media paths valid for REAPER projects.
+        for name, target in zip(staged_names, targets):
+            (stage / name).replace(target)
+        result["files"] = [file_signature(target) for target in targets]
+        JobQueueMixin._set_dereverb_result(settings, track, {**results, model: result}, result)
         atomic_json(settings_path, settings)
 
     def _expect_outputs(self, stage: Path, stems: list[str], group, *, vocal_source=None):

@@ -21,7 +21,7 @@ Unweave packages Sound Razor into a native Windows application with an enhanced,
 - **Job Queue** - Queue separations, exports and imports while another one runs
 - **Real-time Mixer** - Control volume, mute, and solo each stem independently
 - **Playback Speed Control** - Slow down tracks without pitch change for learning
-- **Vocal dereverb** - Choose a local model from the Vocals track or Advanced Plan. Save a favorite and reload previously processed dry and ambience tracks for the current vocal stem.
+- **Vocal dereverb** - Separate ambience on an individual Mixer track. Choose a model, save a favorite, and reload saved dry and ambience tracks. Vocal dereverb is also available in Advanced Plan.
 - **Open in REAPER** - Save and open a project with each separated stem on its own track, aligned to the song timeline
 - **Project Management** - Organize all your separated tracks in one place
 

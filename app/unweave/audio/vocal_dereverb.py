@@ -1,10 +1,11 @@
-"""Local reverberation separation for an already extracted vocal stem."""
+"""Local reverberation separation using the shared vocal model catalog."""
 
 import contextlib
 import json
 import logging
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 from urllib.parse import unquote
 from uuid import uuid4
@@ -76,6 +77,30 @@ def _dry_prediction(torch, mix, cache, output, model, device):
     return dry.mean(axis=1, keepdims=True, dtype=dry.dtype) if spec['mono'] else dry
 
 
+def _read_audio(source, output):
+    import soundfile as sf
+
+    try:
+        return sf.read(source, dtype='float32', always_2d=True)
+    except (RuntimeError, OSError):
+        from ..tools import ensure_ffmpeg_on_path, MISSING_FFMPEG
+        if not ensure_ffmpeg_on_path():
+            raise RuntimeError(MISSING_FFMPEG) from None
+        with tempfile.TemporaryDirectory(prefix='.ambience-input-', dir=output) as temporary:
+            decoded = Path(temporary) / 'input.wav'
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-i', str(source),
+                            '-map', '0:a:0', '-c:a', 'pcm_f32le', str(decoded)], check=True)
+            return sf.read(decoded, dtype='float32', always_2d=True)
+
+
+def _resample(audio, incoming, outgoing):
+    from math import gcd
+    from scipy.signal import resample_poly
+
+    divisor = gcd(incoming, outgoing)
+    return resample_poly(audio, outgoing // divisor, incoming // divisor, axis=0)
+
+
 def split_vocals(source, output, cache, model, *, device='cpu'):
     import numpy as np
     import soundfile as sf
@@ -94,18 +119,26 @@ def split_vocals(source, output, cache, model, *, device='cpu'):
     from .vocal_results import file_signature, reusable_results
     source_signature = file_signature(source)
     results = reusable_results(source, settings, output)
-    mix, sr = sf.read(source, dtype='float32', always_2d=True)
-    if sr != 44100 or mix.shape[1] != 2 or not len(mix) or not np.isfinite(mix).all():
-        raise ValueError('Vocal dereverb requires a nonempty, finite stereo 44.1 kHz vocal stem.')
+    mix, sr = _read_audio(source, output)
+    if mix.shape[1] not in (1, 2) or not len(mix) or not np.isfinite(mix).all():
+        raise ValueError('Ambience separation requires nonempty, finite mono or stereo audio.')
+    model_mix = _resample(mix, sr, 44100) if sr != 44100 else mix
+    if mix.shape[1] == 1:
+        model_mix = model_mix.repeat(2, axis=1)
     torch.set_num_threads(cpu_threads())
     with contextlib.redirect_stdout(sys.stderr):
-        dry = _dry_prediction(torch, mix, cache, output, model, device)
+        dry = _dry_prediction(torch, model_mix, cache, output, model, device)
     channels = 1 if MODEL_SPECS[model]['mono'] else 2
-    if dry.shape != (len(mix), channels) or not np.isfinite(dry).all():
-        raise RuntimeError('Vocal dereverb produced invalid audio.')
+    if dry.shape != (len(model_mix), channels) or not np.isfinite(dry).all():
+        raise RuntimeError('Ambience separation produced invalid audio.')
+    if mix.shape[1] == 1:
+        dry = dry.mean(axis=1, keepdims=True, dtype=dry.dtype)
+    if sr != 44100:
+        dry = _resample(dry, 44100, sr)[:len(mix)]
     if source_signature != file_signature(source):
         raise ValueError('The vocal stem changed while processing. Run vocal dereverb again.')
-    result = {'model': model, 'device': device, 'generation': generation, 'source': source_signature}
+    result = {'model': model, 'device': device, 'generation': generation, 'source': source_signature,
+              'audio': [len(mix), sr, mix.shape[1]]}
     settings['vocal_dereverb'] = result
     settings['vocal_dereverb_results'] = {**results, model: result}
     with tempfile.TemporaryDirectory(prefix='.vocal-dereverb-', dir=output) as temporary:

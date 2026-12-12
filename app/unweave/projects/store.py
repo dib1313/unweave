@@ -97,6 +97,53 @@ def project_path(root: Path, identifier: str) -> Path:
     return path
 
 
+def _ambience_tracks(project, stems, original, settings, vocal, active_vocal, vocal_results):
+    """Insert each active pair at its source's position on the timeline."""
+    from ..audio.vocal_results import ORIGINAL_TRACK, file_signature, result_files, reusable_results
+
+    inventory = {}
+    directory = project / "stems"
+    by_file = {stem["file"]: stem for stem in stems}
+    raw_tracks = settings.pop("track_dereverb", {})
+    saved = raw_tracks if isinstance(raw_tracks, dict) else {}
+    if vocal:
+        inventory[vocal] = {"models": list(vocal_results),
+                            "active": active_vocal["model"] if active_vocal else None}
+    visited = set()
+    tracks = []
+
+    def append_pair(source, track, label, offset, muted=False):
+        if track in visited or track not in saved or not isinstance(saved[track], dict):
+            return False
+        visited.add(track)
+        results = reusable_results(source, {"track_dereverb": saved}, directory, track=track)
+        active = saved[track].get("active")
+        record = results.get(active) if isinstance(active, str) else None
+        inventory[track] = {"models": list(results), "active": active if record else None}
+        if not record:
+            return False
+        paths = result_files(record)
+        signatures = [file_signature(directory / filename) for filename in paths]
+        if any(signature is None for signature in signatures):
+            return False
+        for (filename, length, version), role in zip(signatures, ("dry", "ambience")):
+            child_name = f"{label} {role}"
+            child = {"name": child_name, "file": filename, "offset": offset,
+                     "bytes": length, "version": version}
+            tracks.append(child)
+            if append_pair(directory / filename, filename, child_name, offset, muted) or muted:
+                child["muted"] = True
+        return True
+
+    if original:
+        append_pair(project / original, ORIGINAL_TRACK, "Original", 0.0, muted=bool(stems))
+    for filename, stem in by_file.items():
+        tracks.append(stem)
+        if append_pair(directory / filename, filename, stem["name"], stem["offset"]):
+            stem["muted"] = True
+    return tracks, inventory
+
+
 def describe_project(path: Path) -> dict:
     warnings = []
     try:
@@ -155,6 +202,7 @@ def describe_project(path: Path) -> dict:
     if split:
         labels.update({"guitar-target": split[0]["title"], "guitar-remainder": "Guitar remainder"})
     vocal_results = {}
+    vocal = active = None
     if stems_dir.is_dir() and not stems_dir.is_symlink():
         from ..audio.vocal_results import result_files, reusable_results
         vocal = stem_file(stems_dir, 'vocals')
@@ -183,6 +231,8 @@ def describe_project(path: Path) -> dict:
                 continue
             vocal_role = stem_name.split('--', 1)[0]
             if vocal_role in {"vocals-dry", "vocals-ambience"} and p.name not in pair:
+                continue
+            if vocal_role in {"ambience-dry", "ambience-wet"}:
                 continue
             # Skip guitar.wav/guitar.flac when superseded by lead+rhythm or by split targets.
             # A section split now mutes that section in the guitar instead, so the muted
@@ -215,13 +265,14 @@ def describe_project(path: Path) -> dict:
                           "version": p.stat().st_mtime_ns,
                           "offset": float(trim["start"]) if trim else 0.0,
                           **({"muted": True} if stem_name == "vocals" and active else {})})
+    stems, inventory = _ambience_tracks(path, stems, original, separation, vocal, active, vocal_results)
     cover = cover_path(path, data)
     # Lets the player size the loading bar before any download starts.
     original_bytes = (path / original).stat().st_size if original else 0
     return {"id": path.name, **fields, "cover": cover.name if cover else None,
             "title": fields["title"] or (Path(original).stem if original else path.name),
             "original": original, "original_bytes": original_bytes, "stems": stems,
-            "separation": separation, "vocal_results": list(vocal_results), "warnings": warnings}
+            "separation": separation, "vocal_results": list(vocal_results), "dereverb_tracks": inventory, "warnings": warnings}
 
 
 def list_projects(root: Path) -> list[dict]:

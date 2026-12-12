@@ -41,26 +41,27 @@ export function dereverbSelect(selected = '', optional = false) {
     }
   };
   updateStar();
-  label.append(el('span', '', t('dereverb.model')), select);
+  label.append(el('span', '', t(optional ? 'dereverb.model' : 'dereverb.trackModel')), select);
   row.append(label, star);
   return {row, select, models};
 }
 
-export function openDereverb(project) {
+export function openDereverb(project, track) {
   if (!project) return;
   const dialog = el('dialog', 'dialog');
-  const title = el('h2', '', t('dereverb.action'));
+  const title = el('h2', '', t('dereverb.trackTitle', {name: track.name}));
   title.id = 'dereverb-title';
   dialog.setAttribute('aria-labelledby', title.id);
-  const model = dereverbSelect(store.state.dereverb?.favorite || project.separation?.vocal_dereverb?.model);
-  const device = deviceSelect('devices.dereverb');
+  const previous = project.dereverb_tracks?.[track.file];
+  const model = dereverbSelect(store.state.dereverb?.favorite || previous?.active);
+  const device = deviceSelect('dereverb.device');
   const monoHint = el('p', '', t('dereverb.monoHint'));
   const errorText = el('p');
   errorText.setAttribute('role', 'alert');
   const cancel = el('button', 'btn btn-ghost', t('drums.cancel'));
   const load = el('button', 'btn btn-primary', t('dereverb.load'));
   const submit = el('button', 'btn btn-primary', t('dereverb.start'));
-  const saved = new Set(project.vocal_results);
+  const saved = new Set(previous?.models);
   cancel.onclick = () => dialog.close();
 
   function updateActions() {
@@ -77,7 +78,7 @@ export function openDereverb(project) {
     try {
       const action = useSaved ? 'dereverb/load' : 'dereverb';
       await api(`${projectUrl(project.id)}/${action}`, {
-        root: store.state.root, model: model.select.value, ...(!useSaved ? {device: device.select.value} : {}),
+        root: store.state.root, track: track.file, model: model.select.value, ...(!useSaved ? {device: device.select.value} : {}),
       });
       dialog.close();
       await nav.refresh();
