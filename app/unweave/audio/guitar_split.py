@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 from time import perf_counter
-from .model_cache import cached_download
+from .model_cache import ARTIFACTS, DRYPAINT_MODEL, cached_download
 from .output_files import validate_outputs
 from .pipeline import parse_trim
 from ..tools import cpu_threads
@@ -15,6 +15,8 @@ from ..tools import cpu_threads
 MODEL_URL = ('https://huggingface.co/noblebarkrr/mvsepless_resources/resolve/main/'
              'mel_band_roformer/mbr_lead_rhythm_guitar_listra92.ckpt')
 MODEL_SHA256 = 'b3c47bca33609ca1ba0bb2d2076410bfd1eb941b051b72afc1f3e24d12b17eef'
+
+GUITAR_SPLIT_MODELS = ('listra92', 'drypaint')
 
 
 def checkpoint(cache):
@@ -48,7 +50,7 @@ def mute_section(guitar, start_frame: int, gain):
     return guitar
 
 
-def infer_roformer(torch, model, mix, device, *, label="Lead/Rhythm Guitar", progress="Guitar split", chunk=132300):
+def infer_chunks(torch, model, mix, device, *, label="Lead/Rhythm Guitar", progress="Guitar split", chunk=132300):
     if device.type == 'cuda':
         torch.cuda.reset_peak_memory_stats(device)
         # Keep the song, blending and accumulators on the host. Only one
@@ -93,7 +95,7 @@ def infer_roformer(torch, model, mix, device, *, label="Lead/Rhythm Guitar", pro
         result = result[:, step:-step]
     lead = result.numpy().T
     if lead.shape != mix.shape or not torch.isfinite(result).all().item():
-        raise RuntimeError('RoFormer produced invalid audio.')
+        raise RuntimeError(f'{label} produced invalid audio.')
     return lead, {
         'device': device.type, 'device_name': device_name,
         'inference_seconds': round(perf_counter() - started, 3),
@@ -103,7 +105,7 @@ def infer_roformer(torch, model, mix, device, *, label="Lead/Rhythm Guitar", pro
 
 
 def _infer(torch, model, mix, device):
-    return infer_roformer(torch, model, mix, device)
+    return infer_chunks(torch, model, mix, device)
 
 
 def _infer_with_fallback(torch, model, mix, requested, fallback_reason=None):
@@ -140,9 +142,30 @@ def _infer_with_fallback(torch, model, mix, requested, fallback_reason=None):
     return lead, report
 
 
+def _infer_drypaint(torch, mix, cache, device):
+    from audio_separator.separator.uvr_lib_v5.demucs.htdemucs import HTDemucs
+
+    class ComplementaryLead(HTDemucs):
+        def forward(self, audio):
+            lead, rhythm = super().forward(audio).unbind(dim=1)
+            return (lead + (audio - rhythm)) * 0.5
+
+    url, digest = ARTIFACTS[DRYPAINT_MODEL]
+    weights = cached_download(url, cache / DRYPAINT_MODEL, digest)
+    config_path = Path(__file__).resolve().parents[1] / 'vendor' / 'demucs' / 'drypaint.json'
+    options = json.loads(config_path.read_text(encoding='utf-8'))
+    model = ComplementaryLead(**options)
+    model.load_state_dict(torch.load(weights, map_location='cpu', weights_only=True), strict=True)
+    reference = mix.mean(axis=1)
+    mean, scale = float(reference.mean()), max(float(reference.std()), 1e-8)
+    # Keep the overlap/add buffers on the host, as in the Listra92 pass.
+    dry, _ = infer_chunks(torch, model.eval(), (mix - mean) / scale, device, label='Drypaint HTDemucs')
+    return dry * scale + mean * 0.5
+
+
 def split_guitar(source: Path, output: Path, cache: Path, trim=None,
                  replace_source: bool = False, *, device='cpu', benchmark=False,
-                 fallback_reason=None, strict_cuda=False) -> list[Path]:
+                 fallback_reason=None, strict_cuda=False, model_id='listra92') -> list[Path]:
     """Split `source` into lead.flac and rhythm.flac in `output`.
 
     With `replace_source`, the split also updates the guitar stem it came from, which
@@ -170,7 +193,6 @@ def split_guitar(source: Path, output: Path, cache: Path, trim=None,
         import numpy as np
         import soundfile as sf
         import torch
-        from ..vendor.roformer.mel_band_roformer import MelBandRoformer
     except ImportError as error:
         raise RuntimeError('Install guitar splitting support: pip install -e ".[guitars]"') from error
     info = sf.info(source)
@@ -192,22 +214,33 @@ def split_guitar(source: Path, output: Path, cache: Path, trim=None,
         mix, sr = sf.read(source, dtype='float32', always_2d=True)
     if sr != 44100 or mix.shape[1] != 2 or len(mix) == 0 or not np.isfinite(mix).all():
         raise ValueError('Guitar splitting requires a nonempty, finite stereo 44.1 kHz guitar stem.')
-    weights = checkpoint(cache)
+    if model_id not in GUITAR_SPLIT_MODELS:
+        raise ValueError('Choose Listra92 or Drypaint for the guitar split.')
+    if benchmark and model_id != 'listra92':
+        raise ValueError('The guitar benchmark uses the Listra92 model.')
     torch.set_num_threads(cpu_threads())
     torch.manual_seed(42)
-    config = json.loads((Path(__file__).resolve().parents[1] / 'vendor/roformer/lead_rhythm.json').read_text(encoding='utf-8'))
-    config['multi_stft_resolutions_window_sizes'] = tuple(config['multi_stft_resolutions_window_sizes'])
-    with contextlib.redirect_stdout(sys.stderr):
-        model = MelBandRoformer(**config)
-        model.load_state_dict(torch.load(weights, map_location='cpu', weights_only=True), strict=True)
-        model.eval()
-    if strict_cuda:
+    if model_id == 'drypaint':
         from .device_pass import torch_device
-        lead, report = _infer(torch, model, mix, torch_device(device))
+        lead = _infer_drypaint(torch, mix, cache, torch_device(device))
+        digest = ARTIFACTS[DRYPAINT_MODEL][1]
     else:
-        lead, report = _infer_with_fallback(torch, model, mix, device, fallback_reason)
+        from ..vendor.roformer.mel_band_roformer import MelBandRoformer
+        weights = checkpoint(cache)
+        config = json.loads((Path(__file__).resolve().parents[1] / 'vendor/roformer/lead_rhythm.json').read_text(encoding='utf-8'))
+        config['multi_stft_resolutions_window_sizes'] = tuple(config['multi_stft_resolutions_window_sizes'])
+        with contextlib.redirect_stdout(sys.stderr):
+            model = MelBandRoformer(**config)
+            model.load_state_dict(torch.load(weights, map_location='cpu', weights_only=True), strict=True)
+            model.eval()
+        if strict_cuda:
+            from .device_pass import torch_device
+            lead, report = _infer(torch, model, mix, torch_device(device))
+        else:
+            lead, report = _infer_with_fallback(torch, model, mix, device, fallback_reason)
+        digest = MODEL_SHA256
     output.mkdir(parents=True, exist_ok=True)
-    settings['lead_rhythm_split'] = {'model': 'listra92', 'sha256': MODEL_SHA256, 'overlap': 0.5}
+    settings['lead_rhythm_split'] = {'model': model_id, 'sha256': digest, 'overlap': 0.5}
     if benchmark:
         settings['guitar_benchmark'] = {
             **report, 'requested': device, 'torch_version': str(torch.__version__),

@@ -368,7 +368,8 @@ class JobQueueMixin:
 
     def start(self, identifier: str, preset: str, stems=None, *, group=None,
               split_leaves=False, guitar_split=False, trim=None, split_drums=False,
-              guitar_benchmark=None, devices=None, dereverb=None):
+              guitar_benchmark=None, devices=None, dereverb=None,
+              separation_model=None, guitar_model=None):
         modes = device_modes(devices)
         with self.lock:
             chosen_group = validate_group(group)
@@ -383,19 +384,27 @@ class JobQueueMixin:
                 raise ValueError("Choose CPU or NVIDIA GPU for the guitar benchmark.")
             if split_leaves and guitar_split:
                 raise ValueError("A split-only job cannot also split the guitar.")
-            from ..audio.pipeline import model_request
+            from ..audio.pipeline import SW_MODEL, model_request, select_model
+            if separation_model is not None and (separation_model != "sw" or guitar_split):
+                raise ValueError("Choose an available stem separation model.")
+            if guitar_model is not None:
+                from ..audio.guitar_split import GUITAR_SPLIT_MODELS
+                if not split_leaves or guitar_model not in GUITAR_SPLIT_MODELS:
+                    raise ValueError("Choose a guitar split model only when splitting guitar.")
             if dereverb is not None:
                 from ..audio.vocal_dereverb import vocal_model
                 vocal_model(dereverb)
                 if guitar_split or "vocals" not in (chosen or ()) or "vocals" in (chosen_group or ()):
                     raise ValueError("Vocal dereverb needs vocals on their own track.")
             if not guitar_split:
-                model_request(chosen, chosen_group, split_leaves, split_drums)
+                required = model_request(chosen, chosen_group, split_leaves, split_drums)
+                if separation_model == "sw":
+                    select_model(SW_MODEL, required)
             elif split_drums:
                 raise ValueError("A guitar-only job cannot split drums.")
             return self._enqueue_separation(identifier, preset, chosen, chosen_group,
                                             split_leaves, guitar_split, info, project, trim, split_drums,
-                                            guitar_benchmark, modes, dereverb)
+                                            guitar_benchmark, modes, dereverb, separation_model, guitar_model)
 
     def _start_trim(self, project, info, guitar_split, trim):
         if trim is None:
@@ -418,7 +427,8 @@ class JobQueueMixin:
         return project / 'stems' / guitar
 
     def _enqueue_separation(self, identifier, preset, chosen, chosen_group, split_leaves,
-                            guitar_split, info, project, trim, split_drums=False, guitar_benchmark=None, devices=None, dereverb=None):
+                            guitar_split, info, project, trim, split_drums=False, guitar_benchmark=None,
+                            devices=None, dereverb=None, separation_model=None, guitar_model=None):
         if guitar_split:
             self._validate_split_job(project, info, benchmark=bool(guitar_benchmark))
         saved_trim = self._start_trim(project, info, guitar_split, trim)
@@ -436,7 +446,8 @@ class JobQueueMixin:
                "project": identifier, "status": "queued",
                "started": time.time(), "finished": None, "error": None,
                "preset": preset, "stems": chosen, "group": chosen_group or [],
-               "guitar_split": guitar_split, "dereverb": dereverb, "devices": device_modes(devices), "split_leaves": bool(split_leaves), "split_drums": bool(split_drums),
+               "guitar_split": guitar_split, "dereverb": dereverb,
+               "separation_model": separation_model, "guitar_model": guitar_model, "devices": device_modes(devices), "split_leaves": bool(split_leaves), "split_drums": bool(split_drums),
                "trim": {"start": saved_trim[0], "end": saved_trim[1]} if saved_trim else None,
                "phase": "prepare", "progress": 0, "step_progress": 0, "eta": None,
                "step_eta": None, "step_eta_at": None, "eta_estimated": False,
@@ -731,8 +742,13 @@ class JobQueueMixin:
                 command += ["--group", *group]
         elif stems:
             command += ["--stems", *stems]
+        if job.get("separation_model") == "sw":
+            from ..audio.model_cache import SW_MODEL
+            command.extend(["--model", SW_MODEL])
         if split_leaves:
             command += ["--split-guitar"]
+            if job.get("guitar_model"):
+                command.extend(["--guitar-model", job["guitar_model"]])
         if job.get("split_drums"):
             command += ["--split-drums"]
         if job.get("dereverb"):

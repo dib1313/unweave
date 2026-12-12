@@ -63,7 +63,7 @@ def _windows_python(kind, env, model=None):
         architecture = MODEL_SPECS[model]['architecture']
     else:
         architecture = None
-    if kind == 'guitar' or architecture == 'mel':
+    if (kind == 'guitar' and model != 'drypaint') or architecture == 'mel':
         imports = 'import soundfile,numpy,beartype,einops,rotary_embedding_torch; from librosa import filters; filters.mel(sr=44100,n_fft=2048)'
         packages = ['numpy>=1.26', 'soundfile>=0.12', 'librosa==0.11.0', 'beartype>=0.18.5,<0.19',
                     'einops>=0.8', 'rotary-embedding-torch>=0.6.1,<0.7', 'audioread>=3']
@@ -88,7 +88,8 @@ def _local(kind, source, output, cache, device, model=None, trim=None, replace_s
         return _run_demucs(model, source, output, cache, device=device)
     if kind == 'guitar':
         from .guitar_split import split_guitar
-        paths = split_guitar(source, output, cache, trim, replace_source, device=device, strict_cuda=True)
+        paths = split_guitar(source, output, cache, trim, replace_source, device=device,
+                             strict_cuda=True, model_id=model or 'listra92')
     elif kind == 'dereverb':
         from .vocal_dereverb import split_vocals
         paths = split_vocals(source, output, cache, model, device=device)

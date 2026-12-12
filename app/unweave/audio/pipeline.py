@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from .sources import youtube_audio
-from .model_cache import create_separator
+from .model_cache import SW_MODEL, create_separator
 from .output_files import validate_outputs
 from ..tools import MISSING_FFMPEG, ensure_ffmpeg_on_path, cpu_threads
 
@@ -21,6 +21,7 @@ MODEL_STEMS = {
     VOCAL_MODEL: ("vocals", "instrumental"),
     "htdemucs.yaml": ("vocals", "drums", "bass", "other"),
     DEFAULT_MODEL: ("vocals", "drums", "bass", "guitar", "piano", "other"),
+    SW_MODEL: ("vocals", "drums", "bass", "guitar", "piano", "other"),
 }
 STEM_CHOICES = ("vocals", "drums", "bass", "guitar", "piano", "other", "instrumental")
 # Produced by the guitar split, not by a separation model.
@@ -228,6 +229,12 @@ def _run_demucs(model: str, normalized: Path, stage: Path, cache: Path, *, devic
     print(f"Loading model {model}", file=sys.stderr, flush=True)
     # Upstream progress/prints must not corrupt the JSON result on stdout.
     with contextlib.redirect_stdout(sys.stderr):
+        sw_settings = {}
+        if model == SW_MODEL:
+            sw_settings['mdxc_params'] = {
+                'batch_size': 1, 'segment_size': 256, 'override_model_segment_size': True,
+                'overlap': 2, 'process_all_stems': True,
+            }
         separator = create_separator(
             output_dir=str(stage), output_format="FLAC", device=device,
             model_file_dir=str(cache), log_level=logging.WARNING,
@@ -235,6 +242,7 @@ def _run_demucs(model: str, normalized: Path, stage: Path, cache: Path, *, devic
                         "overlap": 0.25, "batch_size": 1, "enable_denoise": False},
             demucs_params={"segment_size": "Default", "shifts": 0,
                            "overlap": 0.25, "segments_enabled": True},
+            **sw_settings,
         )
         separator.load_model(model_filename=model)
         from .device_pass import log_device
@@ -317,13 +325,17 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
              cache: Path = Path(".sound-razor/models"), youtube: bool = False,
              stems: list[str] | None = None, group: list[str] | None = None,
              split_guitar: bool = False, trim=None, split_drums: bool = False,
-             devices=None, dereverb=None) -> list[Path]:
+             devices=None, dereverb=None, guitar_model=None) -> list[Path]:
     """Separate `source`. `stems` get their own files; `group` is folded into
     other.flac and never written as a file of its own."""
     own = None if stems is None else tuple(dict.fromkeys(stems))
     grouped = None if group is None else tuple(dict.fromkeys(group))
     model, own, grouped = resolve_plan(model, own, grouped, split_guitar, split_drums)
     names = publish_names(model, own, grouped)
+    if guitar_model is not None:
+        from .guitar_split import GUITAR_SPLIT_MODELS
+        if not split_guitar or guitar_model not in GUITAR_SPLIT_MODELS:
+            raise ValueError("Choose a guitar split model only when splitting guitar.")
     if dereverb is not None:
         from .vocal_dereverb import VOCAL_LEAVES, vocal_model
         vocal_model(dereverb)
@@ -365,12 +377,13 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
                        run_pass('separation', normalized, stage, cache, modes['separation'], model=model))
             split_settings = {}
             if split_guitar:
-                if devices is None:
+                if devices is None and guitar_model is None:
                     results = _run_guitar_split(by_stem, stage, cache)
                 else:
                     if "guitar" not in by_stem:
                         raise RuntimeError("The plan needs a guitar stem from the first model.")
-                    results = run_pass('guitar', by_stem['guitar'], stage, cache, modes['guitar'])
+                    results = run_pass('guitar', by_stem['guitar'], stage, cache,
+                                       modes['guitar'] if devices is not None else 'cpu', model=guitar_model)
                 by_stem.update(results)
                 split_settings = _read_settings(stage / settings.name)
             if split_drums:
@@ -398,6 +411,8 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
             destinations = [output / path.name for path in paths]
             validate_outputs(original, destinations + [settings])
             settings_value = {**split_settings, "stems": list(names), "group": list(grouped or ())}
+            if model == SW_MODEL:
+                settings_value["separation_model"] = "sw"
             if devices is not None:
                 settings_value["devices"] = modes
             if saved_trim is not None:

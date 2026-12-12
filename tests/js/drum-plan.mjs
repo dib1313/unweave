@@ -56,4 +56,21 @@ assert.equal(storedRequest({stems: ['vocals', 'vocals-dry', 'vocals-ambience'],
   vocal_dereverb: {model: 'sucial'}}).dereverb, 'sucial');
 assert.equal(createPlan({enabled: ['vocals'], grouped: ['vocals'], dereverb: 'sucial'}).dereverb, '');
 
-console.log("Drum and vocal plan model tests passed");
+const guitarPlan = createPlan({enabled: ['guitar'], split: true});
+assert.equal(toRequest(guitarPlan).separation_model, undefined);
+assert.equal(toRequest(guitarPlan).guitar_model, undefined);
+guitarPlan.separationModel = 'sw';
+guitarPlan.guitarModel = 'drypaint';
+const guitarRequest = toRequest(guitarPlan);
+assert.deepEqual(guitarRequest.stems, ['lead', 'rhythm']);
+assert.equal(guitarRequest.separation_model, 'sw');
+assert.equal(guitarRequest.guitar_model, 'drypaint');
+assert.deepEqual(toRequest(fromRequest(guitarRequest)), guitarRequest);
+const restoredGuitar = storedRequest({stems: ['lead', 'rhythm'], separation_model: 'sw',
+  lead_rhythm_split: {model: 'drypaint'}});
+assert.deepEqual(toRequest(fromRequest(restoredGuitar)), guitarRequest);
+setSplit(guitarPlan, false);
+assert.equal(toRequest(guitarPlan).guitar_model, undefined);
+assert.equal(toRequest(guitarPlan).separation_model, 'sw');
+
+console.log('Drum, vocal and guitar plan model tests passed');

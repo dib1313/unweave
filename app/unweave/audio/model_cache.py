@@ -47,7 +47,19 @@ ARTIFACTS.update({
         "https://huggingface.co/noblebarkrr/mvsepless_resources/resolve/426e5313ae90bec5840bbe9930217dee1235e36b/mdx23c/mdx23c_dereverb_aufr33_jarredou_config.yaml",
         "0b8c8323d0d3d42f853e0ee8ac3c181e1e18203b5da53766e07c94b6e7f9145c"),
 })
+SW_MODEL = "BS-Rofo-SW-Fixed.ckpt"
+SW_CONFIG = "BS-Rofo-SW-Fixed.yaml"
+ARTIFACTS.update({
+    SW_MODEL: ("https://huggingface.co/FractalSurfer/BS-RoFormer-SW-6stem/resolve/2b98254b19bdab07ce225d884ec4aa9dd8aafce1/BS-Rofo-SW-Fixed.ckpt",
+        "24e7d35ee9c64415673d3fd33e06a67cac2c103c5df6267ba1576459c775916e"),
+    SW_CONFIG: ("https://huggingface.co/FractalSurfer/BS-RoFormer-SW-6stem/resolve/2b98254b19bdab07ce225d884ec4aa9dd8aafce1/BS-Rofo-SW-Fixed.yaml",
+        "f9fada9f94e5ba2d2e4600196299459294bc5f532b314c209cc156ac63e4329b"),
+})
+DRYPAINT_MODEL = "demucs4_lead_rhythm_guitar_drypaint.ckpt"
+ARTIFACTS[DRYPAINT_MODEL] = ("https://huggingface.co/noblebarkrr/mvsepless_resources/resolve/426e5313ae90bec5840bbe9930217dee1235e36b/htdemucs/demucs4_lead_rhythm_guitar_drypaint.ckpt",
+    "946ffd50d7f2fd87e447d880525283e88bd9061e1b428d4f1d380e764d54d618")
 BUILTIN_MODELS = {
+    SW_MODEL: ("MDXC", (SW_MODEL, SW_CONFIG)),
     DEREVERB_MDX: ("MDXC", (DEREVERB_MDX, DEREVERB_MDX_CONFIG)),
     DRUM_MODEL: ("MDXC", (DRUM_MODEL, DRUM_CONFIG)),
     "htdemucs_6s.yaml": ("Demucs", ("htdemucs_6s.yaml", "5c90dfd2-34c22ccb.th")),

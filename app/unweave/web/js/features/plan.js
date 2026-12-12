@@ -476,6 +476,17 @@ const STEP_COST = {
     : described.members.length > 1 ? 'plan.costMix' : 'plan.costInstant'),
 };
 
+function guitarModelSelect(title, options, selected, onChange) {
+  const label = el('label', 'model-device');
+  const select = el('select');
+  select.setAttribute('aria-label', t(title));
+  for (const [value, name] of options) select.append(new Option(name, value));
+  select.value = selected;
+  select.onchange = () => onChange(select.value);
+  label.append(el('span', '', t(title)), select);
+  return label;
+}
+
 function renderRuns(plan) {
   const described = describePlan(plan);
   const list = document.getElementById('plan-run-list');
@@ -488,12 +499,25 @@ function renderRuns(plan) {
   }));
 
   const devicePanel = document.getElementById('plan-devices');
-  devicePanel.replaceChildren(...[['separation', true], ['guitar', described.split], ['drums', described.splitDrums], ['dereverb', described.dereverb]]
-    .filter(([, enabled]) => enabled).map(([stage]) => {
-      const {label, select} = deviceSelect(`devices.${stage}`, plan.devices[stage]);
-      select.onchange = () => { plan.devices[stage] = select.value; };
-      return label;
-    }));
+  const controls = [];
+  if (described.computed.includes('guitar')) {
+    controls.push(guitarModelSelect('plan.separationModel', [
+      ['', t('plan.demucsDefault')], ['sw', 'BS-RoFormer SW (6 stems)'],
+    ], described.separationModel, value => { plan.separationModel = value; renderRuns(plan); }));
+  }
+  for (const [stage, enabled] of [['separation', true], ['guitar', described.split],
+                                   ['drums', described.splitDrums], ['dereverb', described.dereverb]]) {
+    if (!enabled) continue;
+    if (stage === 'guitar') {
+      controls.push(guitarModelSelect('plan.guitarModel', [
+        ['', t('plan.listraDefault')], ['drypaint', 'Drypaint HTDemucs'],
+      ], described.guitarModel, value => { plan.guitarModel = value; renderRuns(plan); }));
+    }
+    const {label, select} = deviceSelect(`devices.${stage}`, plan.devices[stage]);
+    select.onchange = () => { plan.devices[stage] = select.value; };
+    controls.push(label);
+  }
+  devicePanel.replaceChildren(...controls);
   if (described.own.includes('vocals')) {
     const {row, select} = dereverbSelect(plan.dereverb, true);
     select.addEventListener('change', () => { plan.dereverb = select.value; renderRuns(plan); });
@@ -506,7 +530,8 @@ function renderRuns(plan) {
     t('plan.files', {count: described.files});
   // Stem pass ~1x, guitar split ~10x, mixing <1 s: the split dominates the run, so a
   // plan that enables it costs roughly eleven times a plain separation.
-  document.getElementById('plan-run-total').textContent = described.dereverb ? t('plan.estimateDereverb') : described.splitDrums ? t('plan.estimateDrums') : t('plan.estimate', {
+  const customModel = described.separationModel || described.guitarModel;
+  document.getElementById('plan-run-total').textContent = customModel ? t('plan.estimateModel') : described.dereverb ? t('plan.estimateDereverb') : described.splitDrums ? t('plan.estimateDrums') : t('plan.estimate', {
     factor: String(1 + (described.split ? 10 : 0) + (described.splitDrums ? 10 : 0)),
   });
   document.getElementById('plan-foot-hint').textContent = t('plan.footHint', {
@@ -571,6 +596,8 @@ export function openPlanDialog({initial, title} = {}) {
       draft.grouped = fresh.grouped;
       draft.split = fresh.split;
       draft.splitDrums = fresh.splitDrums;
+      draft.separationModel = fresh.separationModel;
+      draft.guitarModel = fresh.guitarModel;
       draft.dereverb = fresh.dereverb;
       draft.devices = fresh.devices;
       commit();

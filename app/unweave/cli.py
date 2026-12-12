@@ -8,6 +8,7 @@ from pathlib import Path
 from .audio.pipeline import DEFAULT_MODEL, LEAF_STEMS, DRUM_LEAF_STEMS, STEM_CHOICES, separate, train
 from .audio.exports import FORMATS
 from .audio.vocal_dereverb import MODELS as DEREVERB_MODELS
+from .audio.guitar_split import GUITAR_SPLIT_MODELS
 from .audio.device_pass import MODES, PASSES, device_modes, run_pass
 
 # `--stems`/`--group` also accept the guitar-split leaves, which the separation
@@ -32,6 +33,7 @@ def parser() -> argparse.ArgumentParser:
                        help="Stems folded into other.flac; they are mixed in and not written on their own.")
     split.add_argument("--split-guitar", action="store_true",
                        help="Split the guitar stem into lead and rhythm after separation.")
+    split.add_argument("--guitar-model", choices=GUITAR_SPLIT_MODELS, help="Model for the lead/rhythm pass.")
     split.add_argument("--split-drums", action="store_true", help="Split the drums stem into six kit pieces.")
     split.add_argument("--start", type=float, help="Start of the section in seconds (requires --end)")
     split.add_argument("--end", type=float, help="End of the section in seconds (requires --start)")
@@ -134,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
                 group=args.group, split_guitar=args.split_guitar, trim=trim, split_drums=args.split_drums,
                 devices=device_modes(dict(separation=args.separation_device, guitar=args.guitar_device,
                                           drums=args.drums_device, dereverb=args.dereverb_device)),
-                dereverb=args.dereverb,
+                dereverb=args.dereverb, guitar_model=args.guitar_model,
             )]
         print(json.dumps(result, indent=2))
         return 0

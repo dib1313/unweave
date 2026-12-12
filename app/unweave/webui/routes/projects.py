@@ -44,7 +44,8 @@ def register(router, library):
                                  group=data.get("group"),
                                  split_leaves=bool(data.get("split")),
                                  split_drums=bool(data.get("split_drums")),
-                                 trim=data.get("trim"), devices=data.get("devices"), dereverb=data.get("dereverb"))
+                                 trim=data.get("trim"), devices=data.get("devices"), dereverb=data.get("dereverb"),
+                                 separation_model=data.get("separation_model"), guitar_model=data.get("guitar_model"))
 
     @router.post("/api/projects/{id}/split-guitar")
     def split_guitar(req, query, id, **_):

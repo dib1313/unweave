@@ -56,6 +56,8 @@ export function createPlan(initial = {}) {
     split: Boolean(initial.split),
     splitDrums: Boolean(initial.splitDrums),
     dereverb: initial.dereverb || '',
+    separationModel: initial.separationModel === 'sw' ? 'sw' : '',
+    guitarModel: initial.guitarModel === 'drypaint' ? 'drypaint' : '',
     devices: deviceChoices(initial.devices),
   });
 }
@@ -86,7 +88,9 @@ export function fromRequest(request = {}) {
   const enabled = new Set([...(request.stems || []), ...grouped]);
   if (request.split_drums) enabled.add('drums');
   if (request.split ?? request.guitar_split) enabled.add(GUITAR);
-  return createPlan({enabled, grouped, devices: request.devices, dereverb: request.dereverb, splitDrums: Boolean(request.split_drums), split: Boolean(request.split ?? request.guitar_split)});
+  return createPlan({enabled, grouped, devices: request.devices, dereverb: request.dereverb,
+    separationModel: request.separation_model, guitarModel: request.guitar_model,
+    splitDrums: Boolean(request.split_drums), split: Boolean(request.split ?? request.guitar_split)});
 }
 
 /** Recover the requested inputs from published outputs. `other` can be a
@@ -94,7 +98,7 @@ export function fromRequest(request = {}) {
 export function storedRequest(separation = {}) {
   const group = Array.isArray(separation.group) ? separation.group : [];
   const hasDeviceChoice = Object.values(separation.devices || {}).some(mode => mode !== 'auto');
-  if (!group.length && !hasDeviceChoice && !separation.drum_split && !separation.lead_rhythm_split && !separation.vocal_dereverb) return null;
+  if (!group.length && !hasDeviceChoice && !separation.drum_split && !separation.lead_rhythm_split && !separation.vocal_dereverb && !separation.separation_model) return null;
   const stems = Array.isArray(separation.stems) ? separation.stems : [];
   if (stems.includes('instrumental')) return null; // The karaoke preset lives in the quick picker.
   return {
@@ -104,6 +108,8 @@ export function storedRequest(separation = {}) {
     split_drums: Boolean(separation.drum_split),
     devices: separation.devices,
     dereverb: separation.vocal_dereverb?.model,
+    separation_model: separation.separation_model,
+    guitar_model: separation.lead_rhythm_split?.model,
   };
 }
 
@@ -138,7 +144,7 @@ export function setDrumSplit(plan, on) {
 }
 
 export function clone(plan) {
-  return createPlan({enabled: plan.enabled, grouped: plan.grouped, split: plan.split, splitDrums: plan.splitDrums, dereverb: plan.dereverb, devices: plan.devices});
+  return createPlan(plan);
 }
 
 /** Every derived value the UI needs, computed once. */
@@ -165,8 +171,10 @@ export function describePlan(plan) {
   if (splitDrums) computed.add('drums');
   const model = computed.size > 0 && [...computed].every(id => id === 'vocals')
     ? 'vocal' : 'six-stem';
+  const separationModel = computed.has(GUITAR) ? plan.separationModel : '';
+  const guitarModel = split ? plan.guitarModel : '';
   return {
-    enabled, split, splitDrums, dereverb: plan.dereverb, leaves, own, grouped, ownLeaves, groupedLeaves, members,
+    enabled, split, splitDrums, separationModel, guitarModel, dereverb: plan.dereverb, leaves, own, grouped, ownLeaves, groupedLeaves, members,
     computed: [...computed], ownCount, files,
     // The six-stem model always produces all six stems in one pass; the plan then
     // keeps some and discards the rest, so the pass count is what it costs, not
@@ -216,6 +224,8 @@ export function toRequest(plan) {
     group: [...d.members],
     split: d.split,
     ...(d.splitDrums ? {split_drums: true} : {}),
+    ...(d.separationModel ? {separation_model: d.separationModel} : {}),
+    ...(d.guitarModel ? {guitar_model: d.guitarModel} : {}),
     ...(d.dereverb ? {dereverb: d.dereverb} : {}),
     ...(Object.values(plan.devices).some(mode => mode !== 'auto') ? {devices: {...plan.devices}} : {}),
   };

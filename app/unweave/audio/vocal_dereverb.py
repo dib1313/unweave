@@ -41,7 +41,7 @@ def _dry_prediction(torch, mix, cache, output, model, device):
         # exported pair recombines even when the independent predictions differ.
         return (stems['dry'].T + (mix - stems['other'].T)) * 0.5
 
-    from .guitar_split import infer_roformer
+    from .guitar_split import infer_chunks
 
     spec = MODEL_SPECS[model]
     if spec['architecture'] == 'bs':
@@ -71,7 +71,7 @@ def _dry_prediction(torch, mix, cache, output, model, device):
         model_input = mix
     hop = options['stft_hop_length']
     chunk = (132300 // (2 * hop)) * (2 * hop)
-    dry, _ = infer_roformer(torch, network.eval(), model_input, torch_device(device),
+    dry, _ = infer_chunks(torch, network.eval(), model_input, torch_device(device),
                             label=MODELS[model], progress='Vocal dereverb', chunk=chunk)
     return dry.mean(axis=1, keepdims=True, dtype=dry.dtype) if spec['mono'] else dry
 

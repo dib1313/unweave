@@ -301,6 +301,7 @@ async function openYoutubeTrim(projectId) {
 }
 
 /** A pending choice's separation fields, without the job bookkeeping around them. */
-function pendingRequest({preset, stems, group, split, split_drums, dereverb, devices}) {
-  return {preset, stems, ...(group ? {group} : {}), ...(split ? {split: true} : {}), ...(split_drums ? {split_drums: true} : {}), ...(dereverb ? {dereverb} : {}), ...(devices ? {devices} : {})};
+function pendingRequest({preset, stems, group, split, split_drums, dereverb, separation_model, guitar_model, devices}) {
+  return {preset, stems, ...(group ? {group} : {}), ...(split ? {split: true} : {}), ...(split_drums ? {split_drums: true} : {}), ...(dereverb ? {dereverb} : {}),
+    ...(separation_model ? {separation_model} : {}), ...(guitar_model ? {guitar_model} : {}), ...(devices ? {devices} : {})};
 }
