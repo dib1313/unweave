@@ -360,12 +360,13 @@
   <dialog id="split-dialog">
     <form id="split-form">
       <header class="dialog-header"><h2 data-i18n="dialog.split.title">Split guitar</h2><button type="button" class="close-dialog icon-close" data-i18n-title="common.close"></button></header>
-      <p class="dialog-sub" data-i18n="dialog.split.sub">Choose a section of the guitar track for the lead and rhythm split. Splitting the whole track replaces the guitar stem with lead and rhythm. Splitting a section mutes that section in the guitar stem, so the three tracks play back as the original.</p>
+      <p class="dialog-sub" data-i18n="dialog.split.sub">Choose a model and guitar section. The full guitar stays available in mute.</p>
       <div id="split-trim"></div>
       <div id="split-chip" class="trim-chip" hidden></div>
+      <div id="split-model" class="dialog-sub"></div>
       <div id="guitar-device" class="dialog-sub"></div>
       <p id="split-error" class="form-error" role="alert"></p>
-      <div class="dialog-footer"><button type="button" class="btn btn-ghost close-dialog" data-i18n="setup.cancel">Cancel</button><button id="split-submit" type="submit" class="btn btn-primary" data-i18n="dialog.split.submit">Split into lead &amp; rhythm</button></div>
+      <div class="dialog-footer"><button type="button" class="btn btn-ghost close-dialog" data-i18n="setup.cancel">Cancel</button><button id="split-load" type="button" class="btn btn-primary" data-i18n="split.load" hidden>Load saved tracks</button><button id="split-submit" type="submit" class="btn btn-primary" data-i18n="dialog.split.submit">Split into lead &amp; rhythm</button></div>
     </form>
   </dialog>
 

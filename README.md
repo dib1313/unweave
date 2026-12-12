@@ -150,6 +150,15 @@ MIT License - See [LICENSE](LICENSE) file for details.
 
 Original Sound Razor is also MIT licensed by pedromtcosta.
 
+## Lead and rhythm guitar separation (this fork)
+
+In the Mixer, click **Split lead/rhythm** on the Guitar track and choose
+**Listra92** or **Drypaint**. The complete Guitar track stays in the Mixer,
+muted by default. For a section split, **Guitar remainder** plays the parts
+outside the selected section. If the same model and section have already been
+processed, **Load saved tracks** switches to that result. **Reprocess** runs
+the selected model again.
+
 ## Drum kit separation (this fork)
 
 After separating a song with **Drums** enabled, open it in the library and click

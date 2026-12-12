@@ -325,7 +325,7 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
              cache: Path = Path(".sound-razor/models"), youtube: bool = False,
              stems: list[str] | None = None, group: list[str] | None = None,
              split_guitar: bool = False, trim=None, split_drums: bool = False,
-             devices=None, dereverb=None, guitar_model=None) -> list[Path]:
+             devices=None, dereverb=None, guitar_model=None, preserve_guitar=False) -> list[Path]:
     """Separate `source`. `stems` get their own files; `group` is folded into
     other.flac and never written as a file of its own."""
     own = None if stems is None else tuple(dict.fromkeys(stems))
@@ -408,6 +408,18 @@ def separate(source: str, output: Path | None = None, model: str | None = None,
             print("Writing stems", file=sys.stderr, flush=True)
             other = _build_other(by_stem, grouped)
             paths = _collect(by_stem, names, other, grouped or ())
+            if preserve_guitar and split_guitar:
+                guitar = by_stem["guitar"]
+                if guitar not in paths:
+                    paths.append(guitar)
+                if all(leaf in names for leaf in LEAF_STEMS):
+                    from .guitar_results import guitar_result
+                    record = guitar_result(guitar, stage, split_settings["lead_rhythm_split"])
+                    split_settings["lead_rhythm_split"] = record
+                    split_settings["guitar_results"] = [record]
+                else:
+                    # Grouped leaves already play inside other.flac.
+                    split_settings["lead_rhythm_split"]["guitar"] = "grouped-reference"
             destinations = [output / path.name for path in paths]
             validate_outputs(original, destinations + [settings])
             settings_value = {**split_settings, "stems": list(names), "group": list(grouped or ())}

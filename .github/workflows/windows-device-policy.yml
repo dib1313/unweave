@@ -66,6 +66,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "device-selection-test-$env:GITHUB_RUN_NUMBER"
-          $notes = 'Windows x64 build. Separate Ambience is available per track in the Mixer, with saved results by track and model. Dry and ambience tracks retain the source position in REAPER. GPU with CPU fallback is the default.'
+          $notes = 'Windows x64 build. Lead/rhythm splitting keeps the complete guitar track muted and saves results by model and section for quick reuse. Mixer actions wrap on narrow windows. Separate Ambience remains available per track. GPU with CPU fallback is the default.'
           gh release create $tag dist/Unweave-Device-Selection-Setup-x64.exe dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Device selection Windows test $env:GITHUB_RUN_NUMBER" --notes $notes
           if ($LASTEXITCODE) { throw 'Release publication failed; download the workflow artifact instead' }

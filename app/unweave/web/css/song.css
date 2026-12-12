@@ -142,6 +142,10 @@
 .track-original::before { background: repeating-linear-gradient(var(--track-color) 0 4px, transparent 4px 8px); }
 .track-name { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; }
 .track-detail { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-3); letter-spacing: .04em; margin-top: 2px; }
+.track > div:first-child { min-width: 0; }
+.track-name { overflow-wrap: anywhere; }
+.track-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; }
+.track-actions button { flex: 0 0 auto; max-width: 100%; white-space: normal; }
 .split-guitar { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--text-3); background: var(--surface-2); }
 .split-guitar:hover:not(:disabled) { color: var(--track-color); background: var(--surface-3); }
 .wave-wrap { position: relative; height: 48px; border-radius: 8px; overflow: hidden; background: rgba(255, 255, 255, .015); cursor: pointer; }

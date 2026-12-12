@@ -34,6 +34,7 @@ def parser() -> argparse.ArgumentParser:
     split.add_argument("--split-guitar", action="store_true",
                        help="Split the guitar stem into lead and rhythm after separation.")
     split.add_argument("--guitar-model", choices=GUITAR_SPLIT_MODELS, help="Model for the lead/rhythm pass.")
+    split.add_argument("--preserve-guitar", action="store_true", help=argparse.SUPPRESS)
     split.add_argument("--split-drums", action="store_true", help="Split the drums stem into six kit pieces.")
     split.add_argument("--start", type=float, help="Start of the section in seconds (requires --end)")
     split.add_argument("--end", type=float, help="End of the section in seconds (requires --start)")
@@ -48,6 +49,7 @@ def parser() -> argparse.ArgumentParser:
                         help="Remove the guitar stem after a whole split, or mute the split section in it (it must be in --output)")
     guitar.add_argument("--benchmark-device", choices=("cpu", "cuda"),
                         help="Preserve the source, report timing and run on the chosen device.")
+    guitar.add_argument("--model", choices=GUITAR_SPLIT_MODELS)
     guitar.add_argument("--local-runtime", action="store_true", help=argparse.SUPPRESS)
     drums = commands.add_parser("split-drums", help="Split an existing drum stem into six kit pieces")
     drums.add_argument("--file", type=Path, required=True)
@@ -98,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
                                      benchmark=True)
             else:
                 paths = run_pass('guitar', args.file, args.output, args.cache, args.device,
-                                 trim=trim, replace_source=args.replace_source).values()
+                                 trim=trim, replace_source=args.replace_source, model=args.model).values()
             result = [str(path) for path in paths]
         elif args.command == "split-drums":
             result = [str(path) for path in run_pass('drums', args.file, args.output, args.cache, args.device).values()]
@@ -136,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
                 group=args.group, split_guitar=args.split_guitar, trim=trim, split_drums=args.split_drums,
                 devices=device_modes(dict(separation=args.separation_device, guitar=args.guitar_device,
                                           drums=args.drums_device, dereverb=args.dereverb_device)),
-                dereverb=args.dereverb, guitar_model=args.guitar_model,
+                dereverb=args.dereverb, guitar_model=args.guitar_model, preserve_guitar=args.preserve_guitar,
             )]
         print(json.dumps(result, indent=2))
         return 0

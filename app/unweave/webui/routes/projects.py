@@ -53,8 +53,15 @@ def register(router, library):
             data = req.json_body()
             library.require_matching_root(data.get("root"))
             return library.start(id, "guitar", guitar_split=True, trim=data.get("trim"),
-                                 guitar_benchmark=data.get("benchmark_device"),
+                                 guitar_benchmark=data.get("benchmark_device"), guitar_model=data.get("model"),
                                  devices={"guitar": data.get("device", "auto")})
+
+    @router.post("/api/projects/{id}/split-guitar/load")
+    def load_guitar_split(req, query, id, **_):
+        with library.lock:
+            data = req.json_body()
+            library.require_matching_root(data.get("root"))
+            return library.load_guitar_split(id, data.get("model"), data.get("trim"))
 
     @router.post("/api/projects/{id}/split-drums")
     def split_drums(req, query, id, **_):

@@ -196,9 +196,9 @@ export function renderTracks() {
     const row = el('div', isOriginal ? 'track track-original' : 'track'); row.style.setProperty('--track-color', color);
     const label = el('div'); label.append(el('div', 'track-name', track.name[0].toUpperCase() + track.name.slice(1)),
       el('div', 'track-detail', `${track.buffer.numberOfChannels === 1 ? 'MONO' : 'STEREO'} · ${time(track.buffer.duration)}`));
-    // After a section split the muted guitar stays listed, but it cannot be split again.
-    const alreadySplit = player.tracks.some(other => /^lead\.(flac|wav)$/i.test(other.file));
-    if (!isOriginal && stemName === 'guitar' && !alreadySplit) {
+    const actions = el('div', 'track-actions');
+    const guitarMode = activeProject()?.separation?.lead_rhythm_split?.guitar;
+    if (!isOriginal && stemName === 'guitar' && !['muted', 'grouped-reference'].includes(guitarMode)) {
       const split = el('button', 'split-guitar');
       split.type = 'button'; split.title = t('audio.splitGuitarTitle');
       split.setAttribute('aria-label', t('audio.splitGuitarTitle'));
@@ -206,14 +206,14 @@ export function renderTracks() {
       split.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h5c4 0 3-7 7-7h4M9 12c4 0 3 7 7 7h4M17 2l3 3-3 3M17 16l3 3-3 3"/></svg>';
       const projectId = store.selected;
       split.onclick = () => { player.pause(); openSplitDialog(projectId, track); };
-      label.querySelector('.track-name').append(split);
+      actions.append(split);
     }
     const ambience = el('button', 'btn btn-ghost btn-sm', t('dereverb.action'));
     ambience.type = 'button';
     ambience.dataset.dereverb = '';
     ambience.disabled = jobPending(projectJob(store.selected));
     ambience.onclick = () => { player.pause(); openDereverb(activeProject(), track); };
-    label.append(ambience);
+    actions.append(ambience);
     if (!isOriginal && stemName === 'drums') {
       const split = el('button', 'btn btn-ghost btn-sm', t('drums.action'));
       split.type = 'button'; split.dataset.splitDrums = '';
@@ -243,8 +243,9 @@ export function renderTracks() {
         dialog.addEventListener('close', () => dialog.remove(), {once: true});
         document.body.append(dialog); dialog.showModal();
       };
-      label.append(split);
+      actions.append(split);
     }
+    label.append(actions);
     const wave = el('div', 'wave-wrap'); const canvas = el('canvas'); canvas.setAttribute('aria-hidden', 'true');
     wave.append(canvas, el('span', 'playhead'));
     wave.onclick = event => {

@@ -381,33 +381,34 @@ class ThreadShareTests(unittest.TestCase):
             self.assertEqual(library._thread_env(), {})
 
 
-class SplitReplacesGuitarTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.stage = Path(self.temporary.name)
+class SavedGuitarSplitTests(unittest.TestCase):
+    def test_two_models_keep_the_same_original_and_both_pairs(self):
+        from unweave.audio.guitar_results import guitar_result, guitar_result_files, reusable_guitar_results
+        from unweave.projects import describe_project
 
-    def tearDown(self):
-        self.temporary.cleanup()
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            stems = project / "stems"
+            stems.mkdir()
+            source = stems / "guitar.flac"
+            source.write_bytes(b"guitar" * 20)
+            for index, model in enumerate(("listra92", "drypaint")):
+                stage = project / str(index)
+                stage.mkdir()
+                generation = str(index) * 32
+                for name in guitar_result_files({"generation": generation}):
+                    (stage / name).write_bytes(b"track" * 20)
+                record = guitar_result(source, stage, {"model": model}, generation=generation)
+                Library._publish_guitar_result(source, stage, record)
+            settings = json.loads((stems / "separation.json").read_text())
+            cached = reusable_guitar_results(source, settings)
+            self.assertEqual([entry["model"] for entry in cached], ["listra92", "drypaint"])
+            self.assertTrue(all((stems / name).exists() for entry in cached for name in guitar_result_files(entry)))
+            exposed = describe_project(project)["stems"]
+            self.assertEqual([item["file"] for item in exposed], ["guitar.flac", *guitar_result_files(cached[-1])])
+            self.assertTrue(exposed[0]["muted"])
+            self.assertEqual(source.read_bytes(), b"guitar" * 20)
 
-    def write(self, *names):
-        for name in names:
-            (self.stage / name).write_bytes(b"x" * 100)
-
-    def test_lead_and_rhythm_replace_the_guitar(self):
-        self.write("guitar.flac", "lead.flac", "rhythm.flac", "vocals.flac")
-        Library._drop_split_guitar(self.stage)
-        self.assertEqual(sorted(p.name for p in self.stage.iterdir()),
-                         ["lead.flac", "rhythm.flac", "vocals.flac"])
-
-    def test_a_legacy_wav_guitar_is_replaced_too(self):
-        self.write("guitar.wav", "lead.flac", "rhythm.flac")
-        Library._drop_split_guitar(self.stage)
-        self.assertFalse((self.stage / "guitar.wav").exists())
-
-    def test_leaves_folded_into_other_keep_the_guitar(self):
-        self.write("guitar.flac", "other.flac")
-        Library._drop_split_guitar(self.stage)
-        self.assertTrue((self.stage / "guitar.flac").exists())
 
 if __name__ == "__main__":
     unittest.main()

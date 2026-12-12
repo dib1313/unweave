@@ -139,7 +139,8 @@ def _ambience_tracks(project, stems, original, settings, vocal, active_vocal, vo
         append_pair(project / original, ORIGINAL_TRACK, "Original", 0.0, muted=bool(stems))
     for filename, stem in by_file.items():
         tracks.append(stem)
-        if append_pair(directory / filename, filename, stem["name"], stem["offset"]):
+        if append_pair(directory / filename, filename, stem["name"], stem["offset"],
+                       muted=bool(stem.get("guitar_reference"))):
             stem["muted"] = True
     return tracks, inventory
 
@@ -199,12 +200,21 @@ def describe_project(path: Path) -> dict:
         warnings.append("Separation settings: invalid trim range.")
     split = separation.get("guitar_split")
     labels = {f"guitar-target-{i}": item["title"] for i, item in enumerate(split or [], 1)}
+    labels["guitar-remainder"] = "Guitar remainder"
     if split:
-        labels.update({"guitar-target": split[0]["title"], "guitar-remainder": "Guitar remainder"})
+        labels["guitar-target"] = split[0]["title"]
     vocal_results = {}
+    guitar_cache = []
     vocal = active = None
     if stems_dir.is_dir() and not stems_dir.is_symlink():
         from ..audio.vocal_results import result_files, reusable_results
+        from ..audio.guitar_results import guitar_result_files, reusable_guitar_results
+        guitar = stem_file(stems_dir, "guitar")
+        guitar_cache = reusable_guitar_results(stems_dir / guitar, separation) if guitar else []
+        active_guitar = next((entry for entry in guitar_cache if entry == lead_rhythm), None)
+        guitar_paths = set(guitar_result_files(active_guitar)) if active_guitar else set()
+        grouped_guitar = isinstance(lead_rhythm, dict) and lead_rhythm.get("guitar") == "grouped-reference"
+        separation.pop("guitar_results", None)
         vocal = stem_file(stems_dir, 'vocals')
         if vocal:
             vocal_results = reusable_results(stems_dir / vocal, separation)
@@ -224,8 +234,10 @@ def describe_project(path: Path) -> dict:
         vocal_roles = {Path(file).stem: role for file, role in zip(pair, ('vocals-dry', 'vocals-ambience'))}
         order.update({f"guitar-target-{i}": 1 + i / (len(split) + 2) for i in range(1, len(split or []) + 1)})
         order["guitar-remainder"] = 1.99
-        for p in sorted(stems_dir.iterdir(), key=lambda p: (order.get(vocal_roles.get(p.stem, p.stem), 99), p.name)):
-            stem_name = p.stem
+        files = sorted(stems_dir.iterdir(), key=lambda p: (
+            order.get(vocal_roles.get(p.stem, p.stem.split("--split--", 1)[0]), 99), p.name))
+        for p in files:
+            stem_name = p.stem.split("--split--", 1)[0]
             ext = p.suffix.lower()
             if ext not in (".wav", ".flac") or not p.is_file() or p.is_symlink():
                 continue
@@ -234,18 +246,20 @@ def describe_project(path: Path) -> dict:
                 continue
             if vocal_role in {"ambience-dry", "ambience-wet"}:
                 continue
-            # Skip guitar.wav/guitar.flac when superseded by lead+rhythm or by split targets.
-            # A section split now mutes that section in the guitar instead, so the muted
-            # guitar stays on screen next to lead and rhythm. Older splits left the guitar
-            # whole, and showing it would play the section twice.
+            if "--split--" in p.stem and p.name not in guitar_paths:
+                continue
+            if (isinstance(lead_rhythm, dict) and lead_rhythm.get("guitar") == "preserved"
+                    and stem_name in {"lead", "rhythm", "guitar-remainder"} and p.name not in guitar_paths):
+                continue
             if stem_name == 'drums' and separation.get('drum_split'):
                 from ..audio.drum_split import DRUM_STEMS
                 if all((stems_dir / f'{name}.flac').is_file() for name in DRUM_STEMS):
                     continue
             if stem_name == 'guitar':
+                # Hide legacy sources that would play alongside their replacements.
                 superseded = False
                 lead_rhythm = separation.get('lead_rhythm_split')
-                if lead_rhythm and not (isinstance(lead_rhythm, dict) and lead_rhythm.get('guitar') == 'muted'):
+                if lead_rhythm and not (isinstance(lead_rhythm, dict) and lead_rhythm.get('guitar') in ('muted', 'preserved', 'grouped-reference')):
                     lead_exists = any((stems_dir / f"lead{e}").is_file() for e in (".wav", ".flac"))
                     rhythm_exists = any((stems_dir / f"rhythm{e}").is_file() for e in (".wav", ".flac"))
                     if lead_exists and rhythm_exists:
@@ -259,12 +273,15 @@ def describe_project(path: Path) -> dict:
                     continue
             # A whole-guitar split during initial separation inherits that
             # separation's offset, even without a separate guitar trim.
-            trim = (split_trim or separation_trim) if is_guitar_split_stem(stem_name) else separation_trim
+            trim = ((split_trim or separation_trim)
+                    if is_guitar_split_stem(stem_name) and not (active_guitar and stem_name == 'guitar-remainder')
+                    else separation_trim)
             name = labels.get(vocal_roles.get(stem_name, stem_name), stem_name)
             stems.append({"name": name[:1].upper() + name[1:], "file": p.name, "bytes": p.stat().st_size,
                           "version": p.stat().st_mtime_ns,
                           "offset": float(trim["start"]) if trim else 0.0,
-                          **({"muted": True} if stem_name == "vocals" and active else {})})
+                          **({"muted": True} if stem_name == "vocals" and active else {}),
+                          **({"muted": True, "guitar_reference": True} if stem_name == "guitar" and (active_guitar or grouped_guitar) else {})})
     stems, inventory = _ambience_tracks(path, stems, original, separation, vocal, active, vocal_results)
     cover = cover_path(path, data)
     # Lets the player size the loading bar before any download starts.
@@ -272,7 +289,8 @@ def describe_project(path: Path) -> dict:
     return {"id": path.name, **fields, "cover": cover.name if cover else None,
             "title": fields["title"] or (Path(original).stem if original else path.name),
             "original": original, "original_bytes": original_bytes, "stems": stems,
-            "separation": separation, "vocal_results": list(vocal_results), "dereverb_tracks": inventory, "warnings": warnings}
+            "separation": separation, "vocal_results": list(vocal_results), "dereverb_tracks": inventory,
+            "guitar_results": [{"model": entry["model"], "range": entry.get("range")} for entry in guitar_cache], "warnings": warnings}
 
 
 def list_projects(root: Path) -> list[dict]:

@@ -410,7 +410,7 @@ class JobQueueMixin:
                 raise ValueError("Choose an available stem separation model.")
             if guitar_model is not None:
                 from ..audio.guitar_split import GUITAR_SPLIT_MODELS
-                if not split_leaves or guitar_model not in GUITAR_SPLIT_MODELS:
+                if not (split_leaves or guitar_split) or guitar_model not in GUITAR_SPLIT_MODELS:
                     raise ValueError("Choose a guitar split model only when splitting guitar.")
             if dereverb is not None:
                 from ..audio.vocal_dereverb import vocal_model
@@ -432,20 +432,48 @@ class JobQueueMixin:
             return None
         if guitar_split:
             guitar = stem_file(project / 'stems', 'guitar')
-            return parse_trim(trim, probe_duration(project / 'stems' / guitar), 2.0)
+            duration = probe_duration(project / 'stems' / guitar)
+            section = parse_trim(trim, duration, min(2.0, duration))
+            return None if section[0] == 0 and abs(section[1] - duration) <= 0.001 else section
         return parse_trim(trim, probe_duration(project / info["original"]), 1.0)
 
     def _validate_split_job(self, project, info, *, benchmark=False):
-        guitar = stem_file(project / 'stems', 'guitar')
-        if guitar not in {item['file'] for item in info['stems']}:
+        directory = project / 'stems'
+        guitar = stem_file(directory, 'guitar')
+        if not guitar or is_link_like(directory) or is_link_like(directory / guitar):
             raise ValueError('Separate the guitar track first.')
-        if is_link_like(project / 'stems') or any(is_link_like(p) or not p.is_file()
-                                                  for p in (project / 'stems').iterdir()):
-            raise ValueError('The stems folder must contain regular files only.')
-        if not benchmark and any((project / 'stems' / f'{name}{ext}').exists()
-                                 for name in ('lead', 'rhythm') for ext in ('.flac', '.wav')):
-            raise ValueError('This project already contains lead or rhythm tracks.')
-        return project / 'stems' / guitar
+        split = info['separation'].get('lead_rhythm_split')
+        if isinstance(split, dict):
+            if split.get('guitar') == 'muted':
+                raise ValueError('This older section split modified the guitar. Separate the song again to restore it.')
+            if split.get('guitar') == 'grouped-reference':
+                raise ValueError('Keep lead and rhythm as separate tracks in Advanced Plan to switch guitar splits.')
+        if guitar not in {item['file'] for item in info['stems']}:
+            raise ValueError('Separate the song again to restore the full guitar track.')
+        return directory / guitar
+
+    def load_guitar_split(self, identifier, model, trim):
+        from ..audio.guitar_split import GUITAR_SPLIT_MODELS
+        from ..audio.guitar_results import matching_guitar_result, reusable_guitar_results
+        from ..audio.pipeline import _read_settings
+
+        if model not in GUITAR_SPLIT_MODELS:
+            raise ValueError("Choose an available guitar split model.")
+        with self.lock:
+            project = project_path(self.require_root(), identifier)
+            if any(job.get("project") == identifier for job in [*self.active_jobs.values(), *self.queue]):
+                raise ValueError("Wait for this song's job to finish before loading guitar tracks.")
+            info = describe_project(project)
+            source = self._validate_split_job(project, info)
+            section = self._start_trim(project, info, True, trim)
+            path = source.parent / "separation.json"
+            settings = _read_settings(path)
+            result = matching_guitar_result(reusable_guitar_results(source, settings), model, section)
+            if not result:
+                raise ValueError("No saved result for this guitar, model and section.")
+            settings["lead_rhythm_split"] = result
+            atomic_json(path, settings)
+            return {"model": model}
 
     def _enqueue_separation(self, identifier, preset, chosen, chosen_group, split_leaves,
                             guitar_split, info, project, trim, split_drums=False, guitar_benchmark=None,
@@ -476,8 +504,7 @@ class JobQueueMixin:
                "_project": project, "_original": info["original"],
                "_stems": chosen, "_group": chosen_group,
                "_split_leaves": bool(split_leaves), "_trim": saved_trim, "_disk_need": disk_need,
-               # A split-only job updates the guitar stem itself (--replace-source).
-               "_replace_guitar": bool(split_leaves), "guitar_benchmark": guitar_benchmark}
+               "guitar_benchmark": guitar_benchmark}
         return self._enqueue(job)
 
     def _seconds(self, project, info, guitar_split, trim) -> float:
@@ -676,8 +703,10 @@ class JobQueueMixin:
                     report = json.loads(settings.read_text(encoding="utf-8"))["guitar_benchmark"]
                     (stage / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
                     settings.unlink()
-                if job.get("_replace_guitar"):
-                    self._drop_split_guitar(stage)
+                guitar_result = None
+                if job["kind"] == "split-guitar" and report is None:
+                    source = self._validate_split_job(project, describe_project(project))
+                    guitar_result = self._prepare_guitar_result(source, stage, trim)
                 # Publish only a successful run; preserve the old stems on failure.
                 with self.lock:
                     if job["status"] == "cancelling":
@@ -688,7 +717,9 @@ class JobQueueMixin:
                         job.update(status="succeeded", progress=100, step_progress=100, phase="done",
                                    eta=0, guitar_report=report)
                         return
-                    if vocal_source:
+                    if guitar_result is not None:
+                        self._publish_guitar_result(source, stage, guitar_result)
+                    elif vocal_source:
                         self._publish_vocal_result(vocal_source, stage, job["dereverb"],
                                                    track=track, directory=project / "stems")
                     else:
@@ -753,10 +784,16 @@ class JobQueueMixin:
                 return [*python, '-m', 'unweave', 'split-guitar', '--file', str(source),
                         '--output', str(stage), '--cache', str(self.cache),
                         '--benchmark-device', job["guitar_benchmark"], *range_args]
-            shutil.copytree(project / 'stems', stage)
-            return [*python, '-m', 'unweave', 'split-guitar',
-                    '--file', str(stage / stem_file(stage, 'guitar')), '--output', str(stage),
-                    '--cache', str(self.cache), '--replace-source', '--device', modes['guitar'], *range_args]
+            source = self._validate_split_job(project, describe_project(project))
+            from ..audio.pipeline import _read_settings
+            from ..audio.vocal_results import file_signature
+            settings = _read_settings(source.parent / "separation.json")
+            stage.mkdir()
+            atomic_json(stage / "separation.json", {"trim": settings.get("trim"),
+                                                      "guitar_input": file_signature(source)})
+            return [*python, '-m', 'unweave', 'split-guitar', '--file', str(source), '--output', str(stage),
+                    '--cache', str(self.cache), '--model', job.get('guitar_model') or 'listra92',
+                    '--device', modes['guitar'], *range_args]
         command = [*python, "-m", "unweave", "separate", "--file", str(project / original),
                    "--output", str(stage), "--cache", str(self.cache)]
         if group is not None:
@@ -771,7 +808,7 @@ class JobQueueMixin:
             from ..audio.model_cache import SW_MODEL
             command.extend(["--model", SW_MODEL])
         if split_leaves:
-            command += ["--split-guitar"]
+            command += ["--split-guitar", "--preserve-guitar"]
             if job.get("guitar_model"):
                 command.extend(["--guitar-model", job["guitar_model"]])
         if job.get("split_drums"):
@@ -783,15 +820,54 @@ class JobQueueMixin:
         return command + range_args
 
     @staticmethod
-    def _drop_split_guitar(stage: Path):
-        """Remove the guitar stem once lead and rhythm replace it, after a separation that
-        also split the guitar (always the whole of it). The split writes rhythm as guitar
-        minus lead, so the pair adds back up to the guitar. Leaves folded into other.flac
-        do not replace it."""
-        if not all(stem_file(stage, name) for name in ('lead', 'rhythm')):
-            return
-        for extension in ('.flac', '.wav'):
-            (stage / f'guitar{extension}').unlink(missing_ok=True)
+    def _prepare_guitar_result(source, stage, trim):
+        from ..audio.guitar_results import guitar_result, guitar_result_files
+        from ..audio.guitar_split import EDGE_FADE_SECONDS, mute_section, section_gain
+        from ..audio.pipeline import _read_settings
+        from ..audio.vocal_results import file_signature
+
+        settings = _read_settings(stage / "separation.json")
+        if settings.get("guitar_input") != file_signature(source):
+            raise ValueError("The guitar stem changed while processing.")
+        generation = uuid.uuid4().hex
+        if trim:
+            import soundfile as sf
+            audio, sr = sf.read(source, dtype="float32", always_2d=True)
+            left = round(trim[0] * sr)
+            right = min(len(audio), left + round((trim[1] - trim[0]) * sr))
+            gain = section_gain(right - left, round(EDGE_FADE_SECONDS * sr),
+                                trim[0] > 0.0005, trim[1] < len(audio) / sr - 0.0005)
+            sf.write(stage / "guitar-remainder.flac", mute_section(audio, left, gain), sr, subtype="PCM_24")
+        raw = settings["lead_rhythm_split"]
+        names = guitar_result_files({"generation": generation, "range": trim})
+        for raw_name, name in zip(guitar_result_files({"range": trim}), names):
+            (stage / raw_name).rename(stage / name)
+        record = guitar_result(source, stage, raw, trim=trim, generation=generation)
+        if record["source"] != settings["guitar_input"]:
+            raise ValueError("The guitar stem changed while processing.")
+        return record
+
+    @staticmethod
+    def _publish_guitar_result(source, stage, entry):
+        from ..audio.guitar_results import guitar_result_files, matching_guitar_result, reusable_guitar_results
+        from ..audio.output_files import validate_outputs
+        from ..audio.pipeline import _read_settings
+        from ..audio.vocal_results import file_signature
+
+        if entry["source"] != file_signature(source):
+            raise ValueError("The guitar stem changed while processing.")
+        directory = source.parent
+        path = directory / "separation.json"
+        settings = _read_settings(path)
+        results = reusable_guitar_results(source, settings)
+        previous = matching_guitar_result(results, entry["model"], entry["range"])
+        targets = [directory / name for name in guitar_result_files(entry)]
+        validate_outputs(source, [path, *targets])
+        for target in targets:
+            (stage / target.name).replace(target)
+        settings["guitar_results"] = [item for item in results if item is not previous] + [entry]
+        settings["lead_rhythm_split"] = entry
+        atomic_json(path, settings)
 
     @staticmethod
     def _set_dereverb_result(settings, track, results, entry):
